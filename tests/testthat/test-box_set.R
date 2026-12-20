@@ -1,0 +1,113 @@
+# Small two-sample data sets: continuous, and integer ratings in two blocks
+make_data <- function(seed, integer = FALSE){
+  set.seed(seed)
+  n <- 16
+  df <- data.frame(group = rep(c(1, 2), each = n / 2),
+                   block = rep(c("a", "b"), times = n / 2),
+                   y1 = rnorm(n), y2 = rnorm(n), y3 = rnorm(n))
+  df$y1 <- df$y1 + (df$group == 1)
+  if(integer) df[c("y1", "y2", "y3")] <- round(3 + df[c("y1", "y2", "y3")])
+  df
+}
+outcomes <- c("y1", "y2", "y3")
+
+test_that("relabel_set keeps the group sizes within each stratum", {
+  df <- make_data(1)
+  perm_set <- relabel_set(df, "group", strata_col = "block", reps = 50, seed = 2)
+  expect_equal(dim(perm_set), c(50, nrow(df)))
+  for(b in unique(df$block)){
+    treated <- rowSums(perm_set[, df$block == b] == 1)
+    expect_true(all(treated == sum(df$group[df$block == b] == 1)))
+  }
+})
+
+test_that("count_at_least agrees with counting line by line", {
+  set.seed(3)
+  x <- round(4 * rnorm(40)); k <- sample(0:4, 40, replace = TRUE)
+  a <- -0.5; b <- 0.75
+  by_hand <- sapply(seq_along(x), function(j)
+    sum(x + a * k >= x[j] + a * k[j] & x + b * k >= x[j] + b * k[j]))
+  expect_equal(count_at_least(x, k, x, k, a, b), by_hand)
+})
+
+test_that("npc_shift_p reproduces npc() for Tippett, with and without strata", {
+  for(strata_col in list(NULL, "block")){
+    df <- make_data(4)
+    perm_set <- relabel_set(df, "group", strata_col, reps = 99, seed = 5)
+    lines <- shift_lines(df, "group", outcomes, perm_set)
+    for(shift in list(c(0, 0, 0), c(0.5, -0.25, 1), c(-1, 0.75, 0.125))){
+      expected <- suppressWarnings(
+        npc(df, "group", outcomes, alternative = "greater", shift = shift,
+            strata_col = strata_col, combn = "tippett", perm_set = perm_set))
+      expect_equal(npc_shift_p(lines, shift, "tippett"), expected$omnibus_p)
+    }
+  }
+})
+
+test_that("npc_shift_p reproduces npc() for Fisher and Liptak on continuous data", {
+  df <- make_data(6)
+  perm_set <- relabel_set(df, "group", reps = 99, seed = 7)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  for(combn in c("fisher", "liptak")){
+    expected <- suppressWarnings(
+      npc(df, "group", outcomes[1:2], alternative = "greater",
+          shift = c(0.5, -0.25), combn = combn, perm_set = perm_set))
+    # npc() does not round the combined values, so exact ties between two
+    # combinations can fall either way there; allow one relabelling
+    expect_lte(abs(npc_shift_p(lines, c(0.5, -0.25), combn) - expected$omnibus_p),
+               1 / 100 + 1e-12)
+  }
+})
+
+test_that("box bounds hold at every point tried, for every combining function", {
+  for(integer in c(FALSE, TRUE)){
+    df <- make_data(8, integer)
+    perm_set <- relabel_set(df, "group", strata_col = "block", reps = 199, seed = 9)
+    lines <- shift_lines(df, "group", outcomes, perm_set)
+    set.seed(10)
+    for(combn in c("tippett", "fisher", "liptak")){
+      for(trial in 1:20){
+        lower <- round(runif(3, -2, 1) * 8) / 8
+        upper <- lower + sample(c(0.125, 0.5, 1), 3, replace = TRUE)
+        bounds <- npc_box_p(lines, lower, upper, combn)
+        for(point in 1:10){
+          p <- npc_shift_p(lines, runif(3, lower, upper), combn)
+          expect_true(bounds[["p_low"]] <= p && p <= bounds[["p_high"]])
+        }
+      }
+    }
+  }
+})
+
+test_that("npc_box_set labels no point wrongly and tiles the starting box", {
+  df <- make_data(11)
+  perm_set <- relabel_set(df, "group", reps = 199, seed = 12)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  for(combn in c("tippett", "fisher")){
+    boxes <- npc_box_set(lines, lower = c(-2, -2), upper = c(2, 2),
+                         alpha = 0.1, combn = combn, max_depth = 5)
+    area <- (boxes$upper_1 - boxes$lower_1) * (boxes$upper_2 - boxes$lower_2)
+    expect_equal(sum(area), 16)
+    expect_true(all(c("in", "out") %in% boxes$status))
+
+    set.seed(13)
+    for(point in 1:300){
+      theta <- runif(2, -2, 2)
+      box <- which(boxes$lower_1 <= theta[1] & theta[1] < boxes$upper_1 &
+                   boxes$lower_2 <= theta[2] & theta[2] < boxes$upper_2)
+      p <- npc_shift_p(lines, theta, combn)
+      if(boxes$status[box] == "in")  expect_gt(p, 0.1)
+      if(boxes$status[box] == "out") expect_lte(p, 0.1)
+    }
+  }
+})
+
+test_that("shift_lower_bound is where the one-outcome p-value crosses the level", {
+  df <- make_data(14)
+  perm_set <- relabel_set(df, "group", reps = 199, seed = 15)
+  lines <- shift_lines(df, "group", "y1", perm_set)
+  bound <- shift_lower_bound(lines, level = 0.05)
+  p_at <- function(theta) partial_p_bounds(lines, 1, theta, theta)$obs_low
+  expect_gt(p_at(bound + 1e-6), 0.05)
+  expect_lte(p_at(bound - 1e-6), 0.05)
+})

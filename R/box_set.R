@@ -1,0 +1,277 @@
+# Confidence sets for a constant shift on several outcomes, by inverting the
+# NPC test of npc() over boxes of shift values.
+#
+# Notation. Treated minus control shift theta = (theta_1, ..., theta_d).
+# For outcome i and relabelling j, eq. 18 makes the statistic a line in theta_i:
+#
+#     T_ji(theta_i) = x_ji + theta_i * k_j
+#
+# x_ji = sum of outcome i over the units relabelling j calls treated,
+# k_j  = number of those units that were originally control ("units moved").
+# The observed labelling is the line with k = 0, so its statistic x_0i is flat.
+# The treated sum orders labellings exactly as the difference in means does.
+#
+# Everything below is for alternative = "greater" (lower confidence bounds).
+# For "less", negate the outcomes and read the set as -theta.
+
+
+#' Draw a set of relabellings
+#'
+#' Shuffles the group labels `reps` times, within strata if `strata_col` is
+#' given. The result can be passed as `perm_set` to [npc()] and to
+#' [shift_lines()].
+#'
+#' @param df A data frame
+#' @param group_col The name of the column in df that corresponds to the group label
+#' @param strata_col The name of the column in df that corresponds to the strata,
+#'   or NULL for an unstratified design
+#' @param reps Number of relabellings
+#' @param seed An integer seed value
+#' @return A matrix with one relabelling per row and one column per row of df
+#' @export
+#' @examples
+#' data <- data.frame(group = c(1, 1, 2, 2, 1, 2), block = c(1, 1, 1, 2, 2, 2))
+#' relabel_set(data, "group", strata_col = "block", reps = 3, seed = 1)
+relabel_set <- function(df, group_col, strata_col = NULL, reps = 1000, seed = NULL){
+  if(!is.null(seed)) set.seed(seed)
+  group <- df[[group_col]]
+  strata <- if(is.null(strata_col)) rep(1, length(group)) else df[[strata_col]]
+  units_by_stratum <- split(seq_along(group), strata)
+
+  perm_set <- matrix(group, nrow = reps, ncol = length(group), byrow = TRUE)
+  for(r in seq_len(reps)){
+    for(units in units_by_stratum){
+      perm_set[r, units] <- group[units[sample.int(length(units))]]
+    }
+  }
+  perm_set
+}
+
+
+#' Write every relabelling's statistic as a line in the shift
+#'
+#' @param df A data frame with no missing values in the columns used
+#' @param group_col The name of the column in df that corresponds to the group label
+#' @param outcome_cols The names of the outcome columns
+#' @param perm_set Matrix of relabellings, one per row (see [relabel_set()])
+#' @param treatment_value The group label that counts as treated; default is
+#'   the first label in df, as in [permutation_test()]
+#' @return A list: `obs` (observed treated sums, one per outcome), `sums`
+#'   (relabellings by outcomes matrix of treated sums) and `moved` (number of
+#'   units each relabelling moves from control to treatment)
+#' @export
+shift_lines <- function(df, group_col, outcome_cols, perm_set,
+                        treatment_value = unique(df[[group_col]])[1]){
+  y <- as.matrix(df[outcome_cols])
+  stopifnot(!anyNA(y), ncol(perm_set) == nrow(df))
+  treated <- df[[group_col]] == treatment_value
+  perm_treated <- perm_set == treatment_value
+
+  list(obs   = colSums(y[treated, , drop = FALSE]),
+       sums  = perm_treated %*% y,
+       moved = as.vector(perm_treated %*% !treated))
+}
+
+
+# For each target line (xt, kt): how many relabelling lines (x, k) are at
+# least as high as it at BOTH ends of the interval [a, b]. With a = b this is
+# the count at one point.
+#
+# Line l is at least as high as the target at theta when
+#     x_l >= xt + theta * (kt - k_l),
+# and, both sides being linear in theta, on all of [a, b] exactly when that
+# holds at a and at b. Relabellings with the same k_l share the right-hand
+# side, so one sorted lookup per value of k does the count (slope groups).
+count_at_least <- function(x, k, xt, kt, a, b = a){
+  total <- numeric(length(xt))
+  for(g in unique(k)){
+    x_group <- sort(x[k == g])
+    threshold <- xt + pmax(a * (kt - g), b * (kt - g))
+    total <- total + length(x_group) -
+      findInterval(threshold, x_group, left.open = TRUE)
+  }
+  total
+}
+
+
+# Bounds, valid for every theta_i in [a, b], on the partial p-value of each
+# relabelling and of the observed labelling for outcome i. The counting rule
+# is npc()'s: a relabelling is ranked among the relabellings (itself
+# included); the observed labelling against the relabellings, plus one.
+partial_p_bounds <- function(lines, i, a, b){
+  x <- lines$sums[, i]
+  k <- lines$moved
+  reps <- length(k)
+
+  at_a <- count_at_least(x, k, x, k, a)
+  at_b <- count_at_least(x, k, x, k, b)
+  both <- count_at_least(x, k, x, k, a, b)
+
+  # The observed line is flat and every other line rises with theta, so the
+  # observed count only grows: smallest at a, largest at b.
+  obs_a <- 1 + count_at_least(x, k, lines$obs[i], 0, a)
+  obs_b <- 1 + count_at_least(x, k, lines$obs[i], 0, b)
+
+  list(perm_low  = both / (reps + 1),                  # outranked at both ends
+       perm_high = (at_a + at_b - both) / (reps + 1),  # outranked at either end
+       obs_low   = obs_a / (reps + 1),
+       obs_high  = obs_b / (reps + 1))
+}
+
+
+# Combining functions applied to a matrix of partial p-values, one labelling
+# per row. Larger means more evidence against the null, as in fisher(),
+# tippett() and liptak(). Rounding makes equal combinations compare as equal.
+combine_rows <- function(p, combn){
+  if(is.function(combn)) return(apply(p, 1, combn))
+  value <- switch(combn,
+                  tippett = 1 - do.call(pmin, as.data.frame(p)),
+                  fisher  = -2 * rowSums(log(p)),
+                  liptak  = rowSums(stats::qnorm(1 - p)),
+                  stop("combn must be 'tippett', 'fisher', 'liptak' or a function"))
+  round(value, 9)
+}
+
+
+#' NPC p-value for a constant shift, from precomputed lines
+#'
+#' Gives the same test as [npc()] with `alternative = "greater"` and the same
+#' relabellings, at a fraction of the cost.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param shift One shift value per outcome
+#' @param combn 'tippett', 'fisher', 'liptak', or a function of a vector of
+#'   p-values that does not decrease when any p-value decreases
+#' @return The omnibus p-value
+#' @export
+npc_shift_p <- function(lines, shift, combn = "tippett"){
+  npc_box_p(lines, lower = shift, upper = shift, combn = combn)[["p_low"]]
+}
+
+
+#' Bounds on the NPC p-value over a box of shifts
+#'
+#' @param lines Output of [shift_lines()]
+#' @param lower,upper Corners of the box, one value per outcome
+#' @param combn Combining function, as in [npc_shift_p()]
+#' @param cache Optional environment in which per-outcome interval bounds are
+#'   kept, so boxes that share a side do not recompute it
+#' @return `c(p_low, p_high)`: the omnibus p-value is between these for every
+#'   shift in the box
+#' @export
+npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
+  d <- length(lower)
+  reps <- length(lines$moved)
+  perm_low <- perm_high <- matrix(NA_real_, reps, d)
+  obs_low <- obs_high <- matrix(NA_real_, 1, d)
+
+  for(i in seq_len(d)){
+    key <- sprintf("%d %.17g %.17g", i, lower[i], upper[i])
+    bounds <- if(is.null(cache)) NULL else cache[[key]]
+    if(is.null(bounds)){
+      bounds <- partial_p_bounds(lines, i, lower[i], upper[i])
+      if(!is.null(cache)) cache[[key]] <- bounds
+    }
+    perm_low[, i]  <- bounds$perm_low
+    perm_high[, i] <- bounds$perm_high
+    obs_low[i]     <- bounds$obs_low
+    obs_high[i]    <- bounds$obs_high
+  }
+
+  # The combining function is monotone in each partial p-value, so it carries
+  # the bounds through. A relabelling certainly counts against the observed
+  # labelling if its weakest combination still matches the observed
+  # labelling's strongest; it possibly counts if its strongest matches the
+  # observed labelling's weakest.
+  certain  <- sum(combine_rows(perm_high, combn) >= combine_rows(obs_low, combn))
+  possible <- sum(combine_rows(perm_low, combn) >= combine_rows(obs_high, combn))
+
+  c(p_low = (certain + 1) / (reps + 1), p_high = (possible + 1) / (reps + 1))
+}
+
+
+#' Confidence set for a constant shift, as a list of certified boxes
+#'
+#' Starting from one box of shift values, each box is labelled "in" (every
+#' shift in it has NPC p-value above alpha), "out" (none has) or, if the
+#' bounds of [npc_box_p()] cannot tell, cut in half along every outcome and
+#' tried again. Boxes still unresolved after `max_depth` cuts are returned
+#' as "undecided". The 1 - alpha confidence set contains every "in" box and
+#' is contained in the "in" and "undecided" boxes together.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param lower,upper Corners of the starting box, one value per outcome
+#' @param alpha Significance level
+#' @param combn Combining function, as in [npc_shift_p()]
+#' @param max_depth Number of times a box may be halved
+#' @return A data frame with one row per box: `lower_i` and `upper_i` for
+#'   each outcome, `status`, `p_low`, `p_high` and `depth`
+#' @export
+#' @examples
+#' set.seed(1)
+#' data <- data.frame(group = rep(1:2, each = 10),
+#'                    y1 = rnorm(20) + rep(c(1, 0), each = 10),
+#'                    y2 = rnorm(20) + rep(c(1, 0), each = 10))
+#' perm_set <- relabel_set(data, "group", reps = 199)
+#' lines <- shift_lines(data, "group", c("y1", "y2"), perm_set)
+#' boxes <- npc_box_set(lines, lower = c(-2, -2), upper = c(2, 2), max_depth = 4)
+#' table(boxes$status)
+npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
+                        max_depth = 6){
+  d <- length(lower)
+  cache <- new.env()
+  to_do <- list(list(lower = lower, upper = upper, depth = 0))
+  done <- list()
+
+  while(length(to_do) > 0){
+    box <- to_do[[length(to_do)]]
+    to_do[[length(to_do)]] <- NULL
+
+    p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
+    status <- if(p[["p_low"]] > alpha) "in" else
+              if(p[["p_high"]] <= alpha) "out" else "undecided"
+
+    if(status == "undecided" && box$depth < max_depth){
+      middle <- (box$lower + box$upper) / 2
+      for(corner in 0:(2^d - 1)){
+        upper_half <- bitwAnd(corner, 2^(seq_len(d) - 1)) > 0
+        to_do[[length(to_do) + 1]] <- list(
+          lower = ifelse(upper_half, middle, box$lower),
+          upper = ifelse(upper_half, box$upper, middle),
+          depth = box$depth + 1)
+      }
+    } else {
+      done[[length(done) + 1]] <- data.frame(
+        stats::setNames(as.list(box$lower), paste0("lower_", seq_len(d))),
+        stats::setNames(as.list(box$upper), paste0("upper_", seq_len(d))),
+        status = status, p_low = p[["p_low"]], p_high = p[["p_high"]],
+        depth = box$depth)
+    }
+  }
+  do.call(rbind, done)
+}
+
+
+#' One-sided lower confidence bound for the shift on each outcome
+#'
+#' The smallest shift at which each outcome's own permutation p-value
+#' (alternative "greater") exceeds `level`. With `level = alpha / d` the
+#' bounds are the corner of the Bonferroni rectangle.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param level Level of each one-outcome test
+#' @return One lower bound per outcome (-Inf if the test never rejects)
+#' @export
+shift_lower_bound <- function(lines, level = 0.05){
+  reps <- length(lines$moved)
+  moves <- lines$moved > 0
+  # Relabellings that move nobody equal the observed labelling and always
+  # count. The others start counting once theta reaches their crossing point.
+  always <- 1 + sum(!moves)
+  needed <- floor(level * (reps + 1)) + 1 - always
+  sapply(seq_along(lines$obs), function(i){
+    if(needed <= 0) return(-Inf)
+    crossing <- (lines$obs[i] - lines$sums[moves, i]) / lines$moved[moves]
+    sort(crossing)[needed]
+  })
+}
