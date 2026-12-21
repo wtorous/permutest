@@ -204,6 +204,9 @@ npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
 #' @param alpha Significance level
 #' @param combn Combining function, as in [npc_shift_p()]
 #' @param max_depth Number of times a box may be halved
+#' @param inner_corner Optional. A corner above which every shift is known to
+#'   be in the set, such as `tippett_band()$inner` for Tippett. Boxes lying
+#'   above it are labelled "in" without any computation.
 #' @return A data frame with one row per box: `lower_i` and `upper_i` for
 #'   each outcome, `status`, `p_low`, `p_high` and `depth`
 #' @export
@@ -217,7 +220,7 @@ npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
 #' boxes <- npc_box_set(lines, lower = c(-2, -2), upper = c(2, 2), max_depth = 4)
 #' table(boxes$status)
 npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
-                        max_depth = 6){
+                        max_depth = 6, inner_corner = NULL){
   d <- length(lower)
   cache <- new.env()
   to_do <- list(list(lower = lower, upper = upper, depth = 0))
@@ -227,9 +230,14 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
     box <- to_do[[length(to_do)]]
     to_do[[length(to_do)]] <- NULL
 
-    p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
-    status <- if(p[["p_low"]] > alpha) "in" else
-              if(p[["p_high"]] <= alpha) "out" else "undecided"
+    if(!is.null(inner_corner) && all(box$lower >= inner_corner)){
+      p <- c(p_low = NA, p_high = NA)
+      status <- "in"
+    } else {
+      p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
+      status <- if(p[["p_low"]] > alpha) "in" else
+                if(p[["p_high"]] <= alpha) "out" else "undecided"
+    }
 
     if(status == "undecided" && box$depth < max_depth){
       middle <- (box$lower + box$upper) / 2
@@ -274,4 +282,86 @@ shift_lower_bound <- function(lines, level = 0.05){
     crossing <- (lines$obs[i] - lines$sums[moves, i]) / lines$moved[moves]
     sort(crossing)[needed]
   })
+}
+
+
+#' Rectangles that sandwich the Tippett confidence set
+#'
+#' With m the smallest of the observed partial p-values at a shift and N the
+#' number of relabellings, the Tippett omnibus p-value of [npc()] satisfies
+#' m <= p <= d * m + 1 / (N + 1). So every shift above `inner` (each partial
+#' p-value above alpha) is in the set, and every shift in the set is above
+#' `outer`, the Bonferroni corner at the slightly reduced level
+#' (alpha - 1 / (N + 1)) / d. Only the band between the two needs boxes.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param alpha Significance level
+#' @return A list with the corners `outer` and `inner`, one value per outcome
+#' @export
+tippett_band <- function(lines, alpha = 0.05){
+  reps <- length(lines$moved)
+  d <- length(lines$obs)
+  list(outer = shift_lower_bound(lines, (alpha - 1 / (reps + 1)) / d),
+       inner = shift_lower_bound(lines, alpha))
+}
+
+
+#' Lower end of the confidence set on one outcome
+#'
+#' Finds the smallest shift on one outcome that the set allows, searching
+#' over the other outcomes, without mapping the whole set. Boxes are examined
+#' lowest first on the chosen outcome: a box that is "out" is dropped, a box
+#' that cannot be decided is cut in half along its relatively widest side,
+#' and the first box that is "in" ends the search, because every box still
+#' waiting starts at least as high.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param outcome Which outcome (its position) to find the lower end for
+#' @param lower,upper Corners of the box of shifts to search
+#' @param alpha Significance level
+#' @param combn Combining function, as in [npc_shift_p()]
+#' @param max_depth Number of times each side of a box may be halved
+#' @param max_boxes Give up after examining this many boxes
+#' @return `c(low, high, boxes)`: the lower end of the set within the search
+#'   box is between `low` and `high`; `boxes` is the number examined. `high`
+#'   is NA if no "in" box was reached, `low` is NA if the search gave up.
+#' @export
+npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
+                          combn = "tippett", max_depth = 8, max_boxes = 20000){
+  d <- length(lower)
+  cache <- new.env()
+  smallest_side <- (upper - lower) / 2^max_depth
+  waiting <- list(list(lower = lower, upper = upper))
+  undecided_low <- NA      # lowest start among boxes too small to cut again
+  examined <- 0
+
+  while(length(waiting) > 0 && examined < max_boxes){
+    starts <- sapply(waiting, function(box) box$lower[outcome])
+    first <- which.min(starts)
+    box <- waiting[[first]]
+    waiting[[first]] <- NULL
+    examined <- examined + 1
+
+    p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
+    if(p[["p_high"]] <= alpha) next                       # out: drop it
+    if(p[["p_low"]] > alpha){                             # in: search is over
+      low <- min(undecided_low, box$lower[outcome], na.rm = TRUE)
+      return(c(low = low, high = box$lower[outcome], boxes = examined))
+    }
+
+    sides <- (box$upper - box$lower) / smallest_side      # in units of the smallest side
+    if(max(sides) <= 1){
+      undecided_low <- min(undecided_low, box$lower[outcome], na.rm = TRUE)
+      next
+    }
+    cut <- which.max(sides)
+    middle <- (box$lower[cut] + box$upper[cut]) / 2
+    lower_half <- upper_half <- box
+    lower_half$upper[cut] <- middle
+    upper_half$lower[cut] <- middle
+    waiting <- c(waiting, list(lower_half, upper_half))
+  }
+
+  gave_up <- length(waiting) > 0
+  c(low = if(gave_up) NA else undecided_low, high = NA, boxes = examined)
 }

@@ -111,3 +111,53 @@ test_that("shift_lower_bound is where the one-outcome p-value crosses the level"
   expect_gt(p_at(bound + 1e-6), 0.05)
   expect_lte(p_at(bound - 1e-6), 0.05)
 })
+
+test_that("the Tippett p-value lies between the band's bounds", {
+  for(integer in c(FALSE, TRUE)){
+    df <- make_data(16, integer)
+    perm_set <- relabel_set(df, "group", strata_col = "block", reps = 99, seed = 17)
+    lines <- shift_lines(df, "group", outcomes, perm_set)
+    set.seed(18)
+    for(trial in 1:300){
+      theta <- round(runif(3, -3, 3) * 16) / 16
+      smallest <- min(sapply(1:3, function(i)
+        partial_p_bounds(lines, i, theta[i], theta[i])$obs_low))
+      p <- npc_shift_p(lines, theta, "tippett")
+      expect_true(smallest <= p && p <= 3 * smallest + 1 / 100 + 1e-12)
+    }
+  }
+})
+
+test_that("inner_corner does not change the set, only the work", {
+  df <- make_data(19)
+  perm_set <- relabel_set(df, "group", reps = 199, seed = 20)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  band <- tippett_band(lines, 0.1)
+  lower <- floor(band$outer * 8) / 8
+  plain <- npc_box_set(lines, lower, lower + 2, alpha = 0.1, max_depth = 5)
+  quick <- npc_box_set(lines, lower, lower + 2, alpha = 0.1, max_depth = 5,
+                       inner_corner = band$inner)
+  expect_equal(quick[c("lower_1", "lower_2", "upper_1", "upper_2")],
+               plain[c("lower_1", "lower_2", "upper_1", "upper_2")])
+  # a box may be "in" for free where the bounds alone left it undecided
+  expect_true(all(quick$status == plain$status |
+                  (quick$status == "in" & plain$status == "undecided")))
+  expect_true(all(plain$status[1:nrow(plain)][is.na(quick$p_low)] != "out"))
+})
+
+test_that("npc_lower_end brackets the lower end of the box set", {
+  df <- make_data(21)
+  perm_set <- relabel_set(df, "group", reps = 199, seed = 22)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  for(combn in c("tippett", "fisher")){
+    boxes <- npc_box_set(lines, c(-3, -3), c(1, 1), alpha = 0.1, combn = combn,
+                         max_depth = 6)
+    for(outcome in 1:2){
+      end <- npc_lower_end(lines, outcome, c(-3, -3), c(1, 1), alpha = 0.1,
+                           combn = combn, max_depth = 6)
+      side <- paste0("lower_", outcome)
+      expect_equal(end[["low"]], min(boxes[[side]][boxes$status != "out"]))
+      expect_equal(end[["high"]], min(boxes[[side]][boxes$status == "in"]))
+    }
+  }
+})

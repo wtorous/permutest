@@ -10,7 +10,8 @@ npc_box_set(
   upper,
   alpha = 0.05,
   combn = "tippett",
-  max_depth = 6
+  max_depth = 6,
+  inner_corner = NULL
 )
 }
 \arguments{
@@ -23,6 +24,10 @@ npc_box_set(
 \item{combn}{Combining function, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 
 \item{max_depth}{Number of times a box may be halved}
+
+\item{inner_corner}{Optional. A corner above which every shift is known to
+be in the set, such as \code{tippett_band()$inner} for Tippett. Boxes lying
+above it are labelled "in" without any computation.}
 }
 \value{
 A data frame with one row per box: \code{lower_i} and \code{upper_i} for
