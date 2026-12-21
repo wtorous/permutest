@@ -160,6 +160,7 @@ npc_shift_p <- function(lines, shift, combn = "tippett"){
 #'   shift in the box
 #' @export
 npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
+  if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn))
   d <- length(lower)
   reps <- length(lines$moved)
   perm_low <- perm_high <- matrix(NA_real_, reps, d)
@@ -178,14 +179,19 @@ npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
     obs_high[i]    <- bounds$obs_high
   }
 
-  # The combining function is monotone in each partial p-value, so it carries
-  # the bounds through. A relabelling certainly counts against the observed
-  # labelling if its weakest combination still matches the observed
-  # labelling's strongest; it possibly counts if its strongest matches the
-  # observed labelling's weakest.
+  omnibus_bounds(perm_low, perm_high, obs_low, obs_high, combn)
+}
+
+
+# Last step of every p-value bound. The combining function is monotone in
+# each partial p-value, so it carries the bounds through. A relabelling
+# certainly counts against the observed labelling if its weakest combination
+# still matches the observed labelling's strongest; it possibly counts if its
+# strongest matches the observed labelling's weakest.
+omnibus_bounds <- function(perm_low, perm_high, obs_low, obs_high, combn){
+  reps <- nrow(perm_low)
   certain  <- sum(combine_rows(perm_high, combn) >= combine_rows(obs_low, combn))
   possible <- sum(combine_rows(perm_low, combn) >= combine_rows(obs_high, combn))
-
   c(p_low = (certain + 1) / (reps + 1), p_high = (possible + 1) / (reps + 1))
 }
 
@@ -396,4 +402,94 @@ npc_box_label <- function(lines, point, lower, upper, alpha = 0.05,
     upper <- ifelse(upper_half, upper, middle)
   }
   "undecided"
+}
+
+
+# ---------------------------------------------------------------------------
+# Stratified (blocked) designs, combined in two stages as in Pesarin and
+# Salmaso, "Permutation Tests for Complex Data" (multi-phase NPC):
+#   within each stratum, one partial test per outcome;
+#   stage 1: for each outcome, combine its partial p-values across strata and
+#            rank the result among the relabellings to get one p-value;
+#   stage 2: combine those p-values across outcomes.
+# Each outcome has one shift, common to all strata. Labels are permuted within
+# strata, so each stratum's statistics are lines in the shift exactly as in
+# the unstratified case.
+
+
+#' Lines for a stratified design, one set per stratum
+#'
+#' The result can be used wherever the output of [shift_lines()] is used by
+#' [npc_shift_p()], [npc_box_p()], [npc_box_set()] and [npc_box_label()];
+#' they then compute the two-stage (within strata, then across outcomes) test.
+#'
+#' @param df,group_col,outcome_cols,treatment_value As in [shift_lines()]
+#' @param strata_col The name of the column in df that holds the stratum
+#' @param perm_set Matrix of relabellings made within strata, one per row
+#'   (see [relabel_set()])
+#' @return A list with element `strata`: the output of [shift_lines()] for
+#'   each stratum
+#' @export
+strata_lines <- function(df, group_col, outcome_cols, strata_col, perm_set,
+                         treatment_value = unique(df[[group_col]])[1]){
+  units_by_stratum <- split(seq_len(nrow(df)), df[[strata_col]])
+  list(strata = lapply(units_by_stratum, function(units)
+    shift_lines(df[units, ], group_col, outcome_cols, perm_set[, units, drop = FALSE],
+                treatment_value)))
+}
+
+
+# For each threshold: how many of `values` are at least as large
+count_reaching <- function(values, thresholds)
+  length(values) - findInterval(thresholds, sort(values), left.open = TRUE)
+
+
+# Stage 1 for one outcome: bounds, over theta in [a, b], on the p-value of
+# the across-strata combination, for each relabelling and for the observed
+# labelling. Same counting rule as npc().
+stage_one_bounds <- function(lines, i, a, b, combn){
+  by_stratum <- lapply(lines$strata, partial_p_bounds, i = i, a = a, b = b)
+  gather <- function(name) do.call(cbind, lapply(by_stratum, `[[`, name))
+  reps <- nrow(gather("perm_low"))
+
+  # Combined statistic of each labelling: weakest and strongest it can be
+  perm_weak   <- combine_rows(gather("perm_high"), combn)
+  perm_strong <- combine_rows(gather("perm_low"), combn)
+  obs_weak    <- combine_rows(gather("obs_high"), combn)
+  obs_strong  <- combine_rows(gather("obs_low"), combn)
+
+  # Its rank among the relabellings (a relabelling always counts itself)
+  list(perm_low  = pmax(1, count_reaching(perm_weak, perm_strong)) / (reps + 1),
+       perm_high = count_reaching(perm_strong, perm_weak) / (reps + 1),
+       obs_low   = (1 + count_reaching(perm_weak, obs_strong)) / (reps + 1),
+       obs_high  = (1 + count_reaching(perm_strong, obs_weak)) / (reps + 1))
+}
+
+
+# Two-stage version of npc_box_p()
+strata_box_p <- function(lines, lower, upper, combn){
+  bounds <- lapply(seq_along(lower), function(i)
+    stage_one_bounds(lines, i, lower[i], upper[i], combn))
+  gather <- function(name) do.call(cbind, lapply(bounds, `[[`, name))
+  omnibus_bounds(gather("perm_low"), gather("perm_high"),
+                 gather("obs_low"), gather("obs_high"), combn)
+}
+
+
+#' Observed p-value of each outcome on its own, at a shift
+#'
+#' For the output of [shift_lines()] these are the partial p-values; for
+#' [strata_lines()] they are the stage-one p-values (each outcome's partial
+#' tests combined across strata). Comparing them with alpha / d gives the
+#' Bonferroni test of the same shift.
+#'
+#' @param lines Output of [shift_lines()] or [strata_lines()]
+#' @param shift One shift value per outcome
+#' @param combn Combining function across strata (ignored without strata)
+#' @return One p-value per outcome
+#' @export
+npc_partial_p <- function(lines, shift, combn = "tippett"){
+  sapply(seq_along(shift), function(i)
+    if(is.null(lines$strata)) partial_p_bounds(lines, i, shift[i], shift[i])$obs_low
+    else stage_one_bounds(lines, i, shift[i], shift[i], combn)$obs_low)
 }

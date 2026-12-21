@@ -180,3 +180,70 @@ test_that("npc_box_label agrees with the full box set", {
     }
   }
 })
+
+# Two-stage stratified test, computed the long way round for one shift
+two_stage_by_hand <- function(df, cols, perm_set, shift, combine){
+  reps <- nrow(perm_set)
+  stage_one <- sapply(seq_along(cols), function(i){
+    block_p <- sapply(unique(df$block), function(b){
+      rows <- df$block == b
+      y <- df[[cols[i]]][rows]
+      observed <- df$group[rows] == 1
+      statistic <- function(treated){            # treated sum, shifted as under the null
+        moved_in <- treated & !observed
+        sum(y[treated]) + shift[i] * sum(moved_in)
+      }
+      perm <- apply(perm_set[, rows, drop = FALSE] == 1, 1, statistic)
+      c((sum(perm >= statistic(observed)) + 1) / (reps + 1),
+        sapply(perm, function(t) sum(perm >= t)) / (reps + 1))
+    })
+    combined <- round(apply(block_p, 1, combine), 9)      # row 1 is the observed labelling
+    c((sum(combined[-1] >= combined[1]) + 1) / (reps + 1),
+      sapply(combined[-1], function(t) sum(combined[-1] >= t)) / (reps + 1))
+  })
+  final <- round(apply(stage_one, 1, combine), 9)
+  (sum(final[-1] >= final[1]) + 1) / (reps + 1)
+}
+
+test_that("the two-stage stratified p-value matches a direct computation", {
+  for(integer in c(FALSE, TRUE)){
+    df <- make_data(26, integer)
+    perm_set <- relabel_set(df, "group", strata_col = "block", reps = 99, seed = 27)
+    lines <- strata_lines(df, "group", outcomes, "block", perm_set)
+    for(shift in list(c(0, 0, 0), c(0.5, -0.25, 1), c(-1, 0.75, 0.125))){
+      expect_equal(npc_shift_p(lines, shift, "tippett"),
+                   two_stage_by_hand(df, outcomes, perm_set, shift, function(p) 1 - min(p)))
+      expect_equal(npc_shift_p(lines, shift, "fisher"),
+                   two_stage_by_hand(df, outcomes, perm_set, shift, function(p) -2 * sum(log(p))))
+    }
+  }
+})
+
+test_that("two-stage box bounds hold and labels agree with the box set", {
+  df <- make_data(28, integer = TRUE)
+  perm_set <- relabel_set(df, "group", strata_col = "block", reps = 199, seed = 29)
+  lines <- strata_lines(df, "group", outcomes[1:2], "block", perm_set)
+  set.seed(30)
+  for(combn in c("tippett", "fisher")){
+    for(trial in 1:15){
+      lower <- round(runif(2, -2, 1) * 8) / 8
+      upper <- lower + sample(c(0.125, 0.5, 1), 2, replace = TRUE)
+      bounds <- npc_box_p(lines, lower, upper, combn)
+      for(point in 1:8){
+        p <- npc_shift_p(lines, runif(2, lower, upper), combn)
+        expect_true(bounds[["p_low"]] <= p && p <= bounds[["p_high"]])
+      }
+    }
+    boxes <- npc_box_set(lines, c(-2, -2), c(2, 2), alpha = 0.1, combn = combn, max_depth = 4)
+    expect_true(all(c("in", "out") %in% boxes$status))
+    for(trial in 1:60){
+      theta <- runif(2, -2, 2)
+      box <- which(boxes$lower_1 <= theta[1] & theta[1] < boxes$upper_1 &
+                   boxes$lower_2 <= theta[2] & theta[2] < boxes$upper_2)
+      p <- npc_shift_p(lines, theta, combn)
+      if(boxes$status[box] == "in")  expect_gt(p, 0.1)
+      if(boxes$status[box] == "out") expect_lte(p, 0.1)
+      expect_equal(npc_box_label(lines, theta, c(-2, -2), c(2, 2), 0.1, combn, 4), boxes$status[box])
+    }
+  }
+})
