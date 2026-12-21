@@ -160,7 +160,7 @@ npc_shift_p <- function(lines, shift, combn = "tippett"){
 #'   shift in the box
 #' @export
 npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
-  if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn))
+  if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn, cache))
   d <- length(lower)
   reps <- length(lines$moved)
   perm_low <- perm_high <- matrix(NA_real_, reps, d)
@@ -466,10 +466,18 @@ stage_one_bounds <- function(lines, i, a, b, combn){
 }
 
 
-# Two-stage version of npc_box_p()
-strata_box_p <- function(lines, lower, upper, combn){
-  bounds <- lapply(seq_along(lower), function(i)
-    stage_one_bounds(lines, i, lower[i], upper[i], combn))
+# Two-stage version of npc_box_p(). Stage-one bounds depend only on one
+# outcome's interval, so they are kept in `cache` and reused across boxes.
+strata_box_p <- function(lines, lower, upper, combn, cache = NULL){
+  bounds <- lapply(seq_along(lower), function(i){
+    key <- sprintf("%d %.17g %.17g", i, lower[i], upper[i])
+    found <- if(is.null(cache)) NULL else cache[[key]]
+    if(is.null(found)){
+      found <- stage_one_bounds(lines, i, lower[i], upper[i], combn)
+      if(!is.null(cache)) cache[[key]] <- found
+    }
+    found
+  })
   gather <- function(name) do.call(cbind, lapply(bounds, `[[`, name))
   omnibus_bounds(gather("perm_low"), gather("perm_high"),
                  gather("obs_low"), gather("obs_high"), combn)
