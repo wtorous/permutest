@@ -161,3 +161,22 @@ test_that("npc_lower_end brackets the lower end of the box set", {
     }
   }
 })
+
+test_that("npc_box_label agrees with the full box set", {
+  df <- make_data(23, integer = TRUE)
+  perm_set <- relabel_set(df, "group", strata_col = "block", reps = 199, seed = 24)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  for(combn in c("tippett", "fisher")){
+    boxes <- npc_box_set(lines, c(-2, -2), c(2, 2), alpha = 0.1, combn = combn,
+                         max_depth = 5)
+    set.seed(25)
+    for(trial in 1:200){
+      theta <- runif(2, -2, 2)
+      box <- which(boxes$lower_1 <= theta[1] & theta[1] < boxes$upper_1 &
+                   boxes$lower_2 <= theta[2] & theta[2] < boxes$upper_2)
+      expect_equal(npc_box_label(lines, theta, c(-2, -2), c(2, 2), alpha = 0.1,
+                                 combn = combn, max_depth = 5),
+                   boxes$status[box])
+    }
+  }
+})

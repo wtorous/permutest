@@ -365,3 +365,35 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
   gave_up <- length(waiting) > 0
   c(low = if(gave_up) NA else undecided_low, high = NA, boxes = examined)
 }
+
+
+#' Label the box algorithm gives to one shift
+#'
+#' Runs [npc_box_set()] only along the boxes that contain `point`: the
+#' starting box is labelled, and while it is "undecided" it is halved along
+#' every outcome and the half holding the point is kept. The result is the
+#' status the full box set would give the box that holds the point, at a
+#' fraction of the cost, so it also works for many outcomes.
+#'
+#' @param lines Output of [shift_lines()]
+#' @param point The shift to look up, one value per outcome
+#' @param lower,upper Corners of the starting box; it must contain `point`
+#' @param alpha Significance level
+#' @param combn Combining function, as in [npc_shift_p()]
+#' @param max_depth Number of times a box may be halved
+#' @return "in", "out" or "undecided"
+#' @export
+npc_box_label <- function(lines, point, lower, upper, alpha = 0.05,
+                          combn = "tippett", max_depth = 6){
+  stopifnot(all(lower <= point), all(point < upper))
+  for(depth in 0:max_depth){
+    p <- npc_box_p(lines, lower, upper, combn)
+    if(p[["p_low"]] > alpha) return("in")
+    if(p[["p_high"]] <= alpha) return("out")
+    middle <- (lower + upper) / 2
+    upper_half <- point >= middle
+    lower <- ifelse(upper_half, middle, lower)
+    upper <- ifelse(upper_half, upper, middle)
+  }
+  "undecided"
+}
