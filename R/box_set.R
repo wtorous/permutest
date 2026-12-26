@@ -125,11 +125,19 @@ partial_p_bounds <- function(lines, i, a, b){
 combine_rows <- function(p, combn){
   if(is.function(combn)) return(apply(p, 1, combn))
   value <- switch(combn,
-                  tippett = 1 - do.call(pmin, as.data.frame(p)),
+                  tippett = 1 - row_min(p),
                   fisher  = -2 * rowSums(log(p)),
                   liptak  = rowSums(stats::qnorm(1 - p)),
                   stop("combn must be 'tippett', 'fisher', 'liptak' or a function"))
   round(value, 9)
+}
+
+
+# Smallest entry of each row
+row_min <- function(p){
+  smallest <- p[, 1]
+  for(i in seq_len(ncol(p))[-1]) smallest <- pmin(smallest, p[, i])
+  smallest
 }
 
 
@@ -230,7 +238,8 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
   d <- length(lower)
   cache <- new.env()
   to_do <- list(list(lower = lower, upper = upper, depth = 0))
-  done <- list()
+  done <- list()            # one numeric row per finished box
+  done_status <- character()
 
   while(length(to_do) > 0){
     box <- to_do[[length(to_do)]]
@@ -255,14 +264,19 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
           depth = box$depth + 1)
       }
     } else {
-      done[[length(done) + 1]] <- data.frame(
-        stats::setNames(as.list(box$lower), paste0("lower_", seq_len(d))),
-        stats::setNames(as.list(box$upper), paste0("upper_", seq_len(d))),
-        status = status, p_low = p[["p_low"]], p_high = p[["p_high"]],
-        depth = box$depth)
+      done[[length(done) + 1]] <- c(box$lower, box$upper, p[["p_low"]], p[["p_high"]], box$depth)
+      done_status[length(done)] <- status
     }
   }
-  do.call(rbind, done)
+
+  # One data frame at the end: building one per box was most of the run time
+  done <- do.call(rbind, done)
+  sides <- seq_len(2 * d)
+  boxes <- data.frame(done[, sides, drop = FALSE], status = done_status,
+                      done[, -sides, drop = FALSE])
+  names(boxes) <- c(paste0("lower_", seq_len(d)), paste0("upper_", seq_len(d)),
+                    "status", "p_low", "p_high", "depth")
+  boxes
 }
 
 
@@ -338,14 +352,15 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
   cache <- new.env()
   smallest_side <- (upper - lower) / 2^max_depth
   waiting <- list(list(lower = lower, upper = upper))
-  undecided_low <- NA      # lowest start among boxes too small to cut again
+  starts <- lower[outcome]   # where each waiting box starts on the chosen outcome
+  undecided_low <- NA        # lowest start among boxes too small to cut again
   examined <- 0
 
   while(length(waiting) > 0 && examined < max_boxes){
-    starts <- sapply(waiting, function(box) box$lower[outcome])
     first <- which.min(starts)
     box <- waiting[[first]]
     waiting[[first]] <- NULL
+    starts <- starts[-first]
     examined <- examined + 1
 
     p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
@@ -366,6 +381,7 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
     lower_half$upper[cut] <- middle
     upper_half$lower[cut] <- middle
     waiting <- c(waiting, list(lower_half, upper_half))
+    starts <- c(starts, lower_half$lower[outcome], upper_half$lower[outcome])
   }
 
   gave_up <- length(waiting) > 0
