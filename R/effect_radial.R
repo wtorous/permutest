@@ -417,10 +417,14 @@ support_bounds <- function(lines, g, alpha, tol, max_cones){
 # Bounds on g' w over the part of the region in the cone spanned by the
 # columns of V (unit vectors). Inner: the region's exact end on each edge.
 # Outer: for edge l, set j lies below its tangent at its end x_l on that
-# edge, n' w <= n' x_l. If n' v > 0 for every edge v of the cone then, on
-# the cone, g' w <= theta n' w with theta = max over edges of g' v / n' v,
-# so g' w <= theta n' x_l. The k-th largest over the sets of the best such
-# bound (and of the set's own reach) bounds g' w on the region in the cone.
+# edge, n_l' w <= n_l' x_l =: c_l. Write M[l, e] = n_l' v_e. Any weights
+# lambda >= 0 with sum_l lambda_l M[l, e] >= g' v_e for every edge e give
+# g' w <= sum_l lambda_l n_l' w <= sum_l lambda_l c_l on the cone.
+#   One tangent: lambda_l = max_e (g' v_e / M[l, e]), if row l of M is positive.
+#   All tangents: lambda solving M' lambda = g' V (the point where the
+#   tangents meet), made non-negative and rescaled so that it qualifies.
+# The k-th largest over the sets of the best such bound (and of the set's
+# own reach) bounds g' w on the region in the cone.
 cone_bounds <- function(lines, V, g, reach, k){
   p <- length(g)
   gain <- as.vector(crossprod(V, g))                  # g' v for each edge
@@ -428,6 +432,9 @@ cone_bounds <- function(lines, V, g, reach, k){
   inner <- max(0, kth_largest(ends, k) * gain)
   if(all(gain <= 0)) return(c(inner = inner, outer = 0))
   upper <- reach
+  M <- vector("list", p)
+  height <- matrix(0, length(reach), p)               # c_l, one column per edge
+  usable <- rep(TRUE, length(reach))
   for(l in seq_len(p)){
     t <- ends[l, ]
     ok <- is.finite(t)
@@ -435,10 +442,25 @@ cone_bounds <- function(lines, V, g, reach, k){
     Pv <- lines$curve %*% kronecker(diag(p), V[, l])  # curve_j v_l, one row per j
     n <- t * Pv + lines$linear                        # normal of the tangent at t v_l
     nV <- n %*% V                                     # n' v for each edge
-    theta <- apply(pmax(sweep(1 / nV, 2, gain, "*"), 0), 1, max)
-    tangent <- theta * t * nV[, l]
-    tangent[!ok | apply(nV, 1, min) <= 0] <- Inf
-    upper <- pmin(upper, tangent)
+    theta <- 0
+    for(edge in seq_len(p)){
+      theta <- pmax(theta, gain[edge] / nV[, edge])
+      ok <- ok & nV[, edge] > 0
+    }
+    M[[l]] <- nV
+    height[, l] <- t * nV[, l]
+    usable <- usable & ok
+    upper <- pmin(upper, ifelse(ok, theta * height[, l], Inf))
+  }
+  # All tangents together, for the sets that decide the k-th largest
+  for(j in which(usable & upper >= kth_largest(rbind(upper), k))){
+    Mj <- t(sapply(M, function(nV) nV[j, ]))
+    lambda <- tryCatch(solve(t(Mj), gain), error = function(e) NULL)
+    if(is.null(lambda)) next
+    lambda <- pmax(lambda, 0)
+    covered <- as.vector(crossprod(Mj, lambda))
+    if(all(covered > 0))
+      upper[j] <- min(upper[j], max(gain / covered, 0) * sum(lambda * height[j, ]))
   }
   c(inner = inner, outer = kth_largest(rbind(upper), k))
 }
