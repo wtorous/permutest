@@ -19,3 +19,7 @@ The smallest shift at which each outcome's own permutation p-value
 (alternative "greater") exceeds \code{level}. With \code{level = alpha / d} the
 bounds are the corner of the Bonferroni rectangle.
 }
+\details{
+The observed labelling's own p-value is the same under both counting
+rules of \code{\link[=npc_shift_p]{npc_shift_p()}}, so there is no \code{rule} here.
+}

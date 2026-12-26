@@ -4,7 +4,7 @@
 \alias{npc_partial_p}
 \title{Observed p-value of each outcome on its own, at a shift}
 \usage{
-npc_partial_p(lines, shift, combn = "tippett")
+npc_partial_p(lines, shift, combn = "tippett", rule = c("textbook", "package"))
 }
 \arguments{
 \item{lines}{Output of \code{\link[=shift_lines]{shift_lines()}} or \code{\link[=strata_lines]{strata_lines()}}}
@@ -12,6 +12,9 @@ npc_partial_p(lines, shift, combn = "tippett")
 \item{shift}{One shift value per outcome}
 
 \item{combn}{Combining function across strata (ignored without strata)}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}. Without strata the
+observed partial p-values are the same under both rules.}
 }
 \value{
 One p-value per outcome

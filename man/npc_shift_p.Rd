@@ -4,7 +4,7 @@
 \alias{npc_shift_p}
 \title{NPC p-value for a constant shift, from precomputed lines}
 \usage{
-npc_shift_p(lines, shift, combn = "tippett")
+npc_shift_p(lines, shift, combn = "tippett", rule = c("textbook", "package"))
 }
 \arguments{
 \item{lines}{Output of \code{\link[=shift_lines]{shift_lines()}}}
@@ -13,11 +13,19 @@ npc_shift_p(lines, shift, combn = "tippett")
 
 \item{combn}{'tippett', 'fisher', 'liptak', or a function of a vector of
 p-values that does not decrease when any p-value decreases}
+
+\item{rule}{Counting rule. "textbook" (default) ranks the observed
+labelling and the relabellings together, on every outcome. "package"
+ranks each relabelling among the relabellings only, as \code{\link[=npc]{npc()}} does; it
+gives the same p-value as \code{\link[=npc]{npc()}}, which is never smaller than the
+textbook one.}
 }
 \value{
 The omnibus p-value
 }
 \description{
-Gives the same test as \code{\link[=npc]{npc()}} with \code{alternative = "greater"} and the same
-relabellings, at a fraction of the cost.
+With \code{rule = "package"} this is the same test as \code{\link[=npc]{npc()}} with
+\code{alternative = "greater"} and the same relabellings, at a fraction of the
+cost. The default, \code{rule = "textbook"}, also ranks the observed labelling
+among the relabellings on every outcome.
 }

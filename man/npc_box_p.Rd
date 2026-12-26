@@ -4,7 +4,14 @@
 \alias{npc_box_p}
 \title{Bounds on the NPC p-value over a box of shifts}
 \usage{
-npc_box_p(lines, lower, upper, combn = "tippett", cache = NULL)
+npc_box_p(
+  lines,
+  lower,
+  upper,
+  combn = "tippett",
+  cache = NULL,
+  rule = c("textbook", "package")
+)
 }
 \arguments{
 \item{lines}{Output of \code{\link[=shift_lines]{shift_lines()}}}
@@ -14,7 +21,10 @@ npc_box_p(lines, lower, upper, combn = "tippett", cache = NULL)
 \item{combn}{Combining function, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 
 \item{cache}{Optional environment in which per-outcome interval bounds are
-kept, so boxes that share a side do not recompute it}
+kept, so boxes that share a side do not recompute it. Use one cache per
+set of lines.}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 }
 \value{
 \code{c(p_low, p_high)}: the omnibus p-value is between these for every

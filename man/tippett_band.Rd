@@ -4,21 +4,28 @@
 \alias{tippett_band}
 \title{Rectangles that sandwich the Tippett confidence set}
 \usage{
-tippett_band(lines, alpha = 0.05)
+tippett_band(lines, alpha = 0.05, rule = c("textbook", "package"))
 }
 \arguments{
 \item{lines}{Output of \code{\link[=shift_lines]{shift_lines()}}}
 
 \item{alpha}{Significance level}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 }
 \value{
 A list with the corners \code{outer} and \code{inner}, one value per outcome
 }
 \description{
-With m the smallest of the observed partial p-values at a shift and N the
-number of relabellings, the Tippett omnibus p-value of \code{\link[=npc]{npc()}} satisfies
-m <= p <= d * m + 1 / (N + 1). So every shift above \code{inner} (each partial
-p-value above alpha) is in the set, and every shift in the set is above
-\code{outer}, the Bonferroni corner at the slightly reduced level
-(alpha - 1 / (N + 1)) / d. Only the band between the two needs boxes.
+With m the smallest of the observed partial p-values at a shift, the
+Tippett omnibus p-value satisfies m <= p <= d * m under the textbook rule.
+So every shift above \code{inner} (each partial p-value above alpha) is in the
+set, and every shift in the set is above \code{outer}, the Bonferroni corner
+(each partial p-value above alpha / d). Only the band between the two
+needs boxes.
+}
+\details{
+Under the package rule the upper bound is d * m + 1 / (N + 1), N the number
+of relabellings, and \code{outer} is the Bonferroni corner at the slightly
+reduced level (alpha - 1 / (N + 1)) / d.
 }

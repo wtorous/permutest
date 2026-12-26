@@ -11,7 +11,8 @@ npc_box_label(
   upper,
   alpha = 0.05,
   combn = "tippett",
-  max_depth = 6
+  max_depth = 6,
+  rule = c("textbook", "package")
 )
 }
 \arguments{
@@ -26,6 +27,8 @@ npc_box_label(
 \item{combn}{Combining function, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 
 \item{max_depth}{Number of times a box may be halved}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 }
 \value{
 "in", "out" or "undecided"

@@ -11,7 +11,8 @@ npc_box_set(
   alpha = 0.05,
   combn = "tippett",
   max_depth = 6,
-  inner_corner = NULL
+  inner_corner = NULL,
+  rule = c("textbook", "package")
 )
 }
 \arguments{
@@ -28,6 +29,8 @@ npc_box_set(
 \item{inner_corner}{Optional. A corner above which every shift is known to
 be in the set, such as \code{tippett_band()$inner} for Tippett. Boxes lying
 above it are labelled "in" without any computation.}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 }
 \value{
 A data frame with one row per box: \code{lower_i} and \code{upper_i} for

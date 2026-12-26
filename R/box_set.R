@@ -13,6 +13,22 @@
 #
 # Everything below is for alternative = "greater" (lower confidence bounds).
 # For "less", negate the outcomes and read the set as -theta.
+#
+# Counting rule. With N relabellings, T_0 the observed statistic and T_1..T_N
+# the relabellings', all comparisons use >=. Two rules are offered:
+#
+#   "textbook"  all N + 1 labellings are ranked together. On each outcome a
+#               relabelling j has count #{l in 1..N : T_l >= T_j} + 1[T_0 >= T_j]
+#               and the observed labelling 1 + #{l in 1..N : T_l >= T_0}; the
+#               partial p-value is count / (N + 1). With C the combined
+#               statistic, p = (1 + #{j in 1..N : C_j >= C_0}) / (N + 1).
+#   "package"   what npc() does: the same, except that a relabelling is
+#               ranked among the N relabellings only (no 1[T_0 >= T_j]).
+#
+# A relabelling's partial p-values are never smaller under "textbook", so the
+# textbook p-value is never larger than the package one. Under "textbook" the
+# Tippett p-value is between m and d * m (m the smallest observed partial
+# p-value), so the Tippett set lies inside the Bonferroni rectangle.
 
 
 #' Draw a set of relabellings
@@ -104,17 +120,22 @@ count_at_least <- function(x, k, xt, kt, a, b = a){
 
 
 # Bounds, valid for every theta_i in [a, b], on the partial p-value of each
-# relabelling and of the observed labelling for outcome i. The counting rule
-# is npc()'s: a relabelling is ranked among the relabellings (itself
-# included); the observed labelling against the relabellings, plus one.
-partial_p_bounds <- function(lines, i, a, b){
+# relabelling and of the observed labelling for outcome i.
+#
+# A relabelling is ranked among the relabellings (itself included) and, under
+# the textbook rule, the observed labelling too: the observed labelling is
+# then one more line, with k = 0, in the pool that is counted. The observed
+# labelling is ranked against the relabellings, plus one, under both rules.
+partial_p_bounds <- function(lines, i, a, b, rule = "textbook"){
   x <- lines$sums[, i]
   k <- lines$moved
   reps <- length(k)
 
-  at_a <- count_at_least(x, k, x, k, a)
-  at_b <- count_at_least(x, k, x, k, b)
-  both <- count_at_least(x, k, x, k, a, b)
+  pool_x <- if(rule == "textbook") c(lines$obs[i], x) else x
+  pool_k <- if(rule == "textbook") c(0, k) else k
+  at_a <- count_at_least(pool_x, pool_k, x, k, a)
+  at_b <- count_at_least(pool_x, pool_k, x, k, b)
+  both <- count_at_least(pool_x, pool_k, x, k, a, b)
 
   # The observed line is flat and every other line rises with theta, so the
   # observed count only grows: smallest at a, largest at b.
@@ -144,17 +165,26 @@ combine_rows <- function(p, combn){
 
 #' NPC p-value for a constant shift, from precomputed lines
 #'
-#' Gives the same test as [npc()] with `alternative = "greater"` and the same
-#' relabellings, at a fraction of the cost.
+#' With `rule = "package"` this is the same test as [npc()] with
+#' `alternative = "greater"` and the same relabellings, at a fraction of the
+#' cost. The default, `rule = "textbook"`, also ranks the observed labelling
+#' among the relabellings on every outcome.
 #'
 #' @param lines Output of [shift_lines()]
 #' @param shift One shift value per outcome
 #' @param combn 'tippett', 'fisher', 'liptak', or a function of a vector of
 #'   p-values that does not decrease when any p-value decreases
+#' @param rule Counting rule. "textbook" (default) ranks the observed
+#'   labelling and the relabellings together, on every outcome. "package"
+#'   ranks each relabelling among the relabellings only, as [npc()] does; it
+#'   gives the same p-value as [npc()], which is never smaller than the
+#'   textbook one.
 #' @return The omnibus p-value
 #' @export
-npc_shift_p <- function(lines, shift, combn = "tippett"){
-  npc_box_p(lines, lower = shift, upper = shift, combn = combn)[["p_low"]]
+npc_shift_p <- function(lines, shift, combn = "tippett",
+                        rule = c("textbook", "package")){
+  rule <- match.arg(rule)
+  npc_box_p(lines, lower = shift, upper = shift, combn = combn, rule = rule)[["p_low"]]
 }
 
 
@@ -164,23 +194,27 @@ npc_shift_p <- function(lines, shift, combn = "tippett"){
 #' @param lower,upper Corners of the box, one value per outcome
 #' @param combn Combining function, as in [npc_shift_p()]
 #' @param cache Optional environment in which per-outcome interval bounds are
-#'   kept, so boxes that share a side do not recompute it
+#'   kept, so boxes that share a side do not recompute it. Use one cache per
+#'   set of lines.
+#' @param rule Counting rule, as in [npc_shift_p()]
 #' @return `c(p_low, p_high)`: the omnibus p-value is between these for every
 #'   shift in the box
 #' @export
-npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
+npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL,
+                      rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   stopifnot(length(lower) == length(upper), lower <= upper)
-  if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn, cache))
+  if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn, cache, rule))
   d <- length(lower)
   reps <- length(lines$moved)
   perm_low <- perm_high <- matrix(NA_real_, reps, d)
   obs_low <- obs_high <- matrix(NA_real_, 1, d)
 
   for(i in seq_len(d)){
-    key <- sprintf("%d %.17g %.17g", i, lower[i], upper[i])
+    key <- sprintf("%s %d %.17g %.17g", rule, i, lower[i], upper[i])
     bounds <- if(is.null(cache)) NULL else cache[[key]]
     if(is.null(bounds)){
-      bounds <- partial_p_bounds(lines, i, lower[i], upper[i])
+      bounds <- partial_p_bounds(lines, i, lower[i], upper[i], rule)
       if(!is.null(cache)) cache[[key]] <- bounds
     }
     perm_low[, i]  <- bounds$perm_low
@@ -223,6 +257,7 @@ omnibus_bounds <- function(perm_low, perm_high, obs_low, obs_high, combn){
 #' @param inner_corner Optional. A corner above which every shift is known to
 #'   be in the set, such as `tippett_band()$inner` for Tippett. Boxes lying
 #'   above it are labelled "in" without any computation.
+#' @param rule Counting rule, as in [npc_shift_p()]
 #' @return A data frame with one row per box: `lower_i` and `upper_i` for
 #'   each outcome, `status`, `p_low`, `p_high` and `depth`
 #' @export
@@ -236,7 +271,9 @@ omnibus_bounds <- function(perm_low, perm_high, obs_low, obs_high, combn){
 #' boxes <- npc_box_set(lines, lower = c(-2, -2), upper = c(2, 2), max_depth = 4)
 #' table(boxes$status)
 npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
-                        max_depth = 6, inner_corner = NULL){
+                        max_depth = 6, inner_corner = NULL,
+                        rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   # The corner comes from the Tippett sandwich; it means nothing otherwise
   if(!is.null(inner_corner) && !identical(combn, "tippett"))
     stop("inner_corner can only be used with combn = 'tippett'")
@@ -253,7 +290,7 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
       p <- c(p_low = NA, p_high = NA)
       status <- "in"
     } else {
-      p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
+      p <- npc_box_p(lines, box$lower, box$upper, combn, cache, rule)
       status <- if(p[["p_low"]] > alpha) "in" else
                 if(p[["p_high"]] <= alpha) "out" else "undecided"
     }
@@ -285,6 +322,9 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
 #' (alternative "greater") exceeds `level`. With `level = alpha / d` the
 #' bounds are the corner of the Bonferroni rectangle.
 #'
+#' The observed labelling's own p-value is the same under both counting
+#' rules of [npc_shift_p()], so there is no `rule` here.
+#'
 #' @param lines Output of [shift_lines()]
 #' @param level Level of each one-outcome test
 #' @return One lower bound per outcome (-Inf if the test never rejects)
@@ -308,22 +348,40 @@ shift_lower_bound <- function(lines, level = 0.05){
 
 #' Rectangles that sandwich the Tippett confidence set
 #'
-#' With m the smallest of the observed partial p-values at a shift and N the
-#' number of relabellings, the Tippett omnibus p-value of [npc()] satisfies
-#' m <= p <= d * m + 1 / (N + 1). So every shift above `inner` (each partial
-#' p-value above alpha) is in the set, and every shift in the set is above
-#' `outer`, the Bonferroni corner at the slightly reduced level
-#' (alpha - 1 / (N + 1)) / d. Only the band between the two needs boxes.
+#' With m the smallest of the observed partial p-values at a shift, the
+#' Tippett omnibus p-value satisfies m <= p <= d * m under the textbook rule.
+#' So every shift above `inner` (each partial p-value above alpha) is in the
+#' set, and every shift in the set is above `outer`, the Bonferroni corner
+#' (each partial p-value above alpha / d). Only the band between the two
+#' needs boxes.
+#'
+#' Under the package rule the upper bound is d * m + 1 / (N + 1), N the number
+#' of relabellings, and `outer` is the Bonferroni corner at the slightly
+#' reduced level (alpha - 1 / (N + 1)) / d.
 #'
 #' @param lines Output of [shift_lines()]
 #' @param alpha Significance level
+#' @param rule Counting rule, as in [npc_shift_p()]
 #' @return A list with the corners `outer` and `inner`, one value per outcome
 #' @export
-tippett_band <- function(lines, alpha = 0.05){
+tippett_band <- function(lines, alpha = 0.05, rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   if(!is.null(lines$strata)) stop("tippett_band() needs shift_lines() output, not strata_lines()")
   reps <- length(lines$moved)
   d <- length(lines$obs)
-  list(outer = shift_lower_bound(lines, (alpha - 1 / (reps + 1)) / d),
+  # Why m <= p <= d * m under the textbook rule. Write r = m * (N + 1), the
+  # observed count on the outcome where it is smallest, and count labellings
+  # 0..N (0 = observed) whose smallest count is <= r; p is that number / (N + 1).
+  # Lower: on that outcome, each of the r labellings at least as high as the
+  #   observed one is outranked by no more labellings than the observed one
+  #   is, so its count is <= r. Hence p >= r / (N + 1) = m.
+  # Upper: on any one outcome at most r labellings have count <= r (the lowest
+  #   of them is outranked by all of them). Over d outcomes that is at most
+  #   d * r labellings, so p <= d * m.
+  # Under the package rule the observed labelling is missing from the
+  # relabellings' counts, which costs one extra labelling in the upper bound.
+  outer_level <- if(rule == "textbook") alpha / d else (alpha - 1 / (reps + 1)) / d
+  list(outer = shift_lower_bound(lines, outer_level),
        inner = shift_lower_bound(lines, alpha))
 }
 
@@ -344,12 +402,15 @@ tippett_band <- function(lines, alpha = 0.05){
 #' @param combn Combining function, as in [npc_shift_p()]
 #' @param max_depth Number of times each side of a box may be halved
 #' @param max_boxes Give up after examining this many boxes
+#' @param rule Counting rule, as in [npc_shift_p()]
 #' @return `c(low, high, boxes)`: the lower end of the set within the search
 #'   box is between `low` and `high`; `boxes` is the number examined. `high`
 #'   is NA if no "in" box was reached, `low` is NA if the search gave up.
 #' @export
 npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
-                          combn = "tippett", max_depth = 8, max_boxes = 20000){
+                          combn = "tippett", max_depth = 8, max_boxes = 20000,
+                          rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   d <- length(lower)
   cache <- new.env()
   smallest_side <- (upper - lower) / 2^max_depth
@@ -364,7 +425,7 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
     waiting[[first]] <- NULL
     examined <- examined + 1
 
-    p <- npc_box_p(lines, box$lower, box$upper, combn, cache)
+    p <- npc_box_p(lines, box$lower, box$upper, combn, cache, rule)
     if(p[["p_high"]] <= alpha) next                       # out: drop it
     if(p[["p_low"]] > alpha){                             # in: search is over
       low <- min(undecided_low, box$lower[outcome], na.rm = TRUE)
@@ -404,13 +465,16 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
 #' @param alpha Significance level
 #' @param combn Combining function, as in [npc_shift_p()]
 #' @param max_depth Number of times a box may be halved
+#' @param rule Counting rule, as in [npc_shift_p()]
 #' @return "in", "out" or "undecided"
 #' @export
 npc_box_label <- function(lines, point, lower, upper, alpha = 0.05,
-                          combn = "tippett", max_depth = 6){
+                          combn = "tippett", max_depth = 6,
+                          rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   stopifnot(all(lower <= point), all(point < upper))
   for(depth in 0:max_depth){
-    p <- npc_box_p(lines, lower, upper, combn)
+    p <- npc_box_p(lines, lower, upper, combn, rule = rule)
     if(p[["p_low"]] > alpha) return("in")
     if(p[["p_high"]] <= alpha) return("out")
     middle <- (lower + upper) / 2
@@ -463,9 +527,9 @@ count_reaching <- function(values, thresholds)
 
 # Stage 1 for one outcome: bounds, over theta in [a, b], on the p-value of
 # the across-strata combination, for each relabelling and for the observed
-# labelling. Same counting rule as npc().
-stage_one_bounds <- function(lines, i, a, b, combn){
-  by_stratum <- lapply(lines$strata, partial_p_bounds, i = i, a = a, b = b)
+# labelling. The counting rule is applied within strata and again here.
+stage_one_bounds <- function(lines, i, a, b, combn, rule = "textbook"){
+  by_stratum <- lapply(lines$strata, partial_p_bounds, i = i, a = a, b = b, rule = rule)
   gather <- function(name) do.call(cbind, lapply(by_stratum, `[[`, name))
   reps <- nrow(gather("perm_low"))
 
@@ -476,8 +540,18 @@ stage_one_bounds <- function(lines, i, a, b, combn){
   obs_strong  <- combine_rows(gather("obs_low"), combn)
 
   # Its rank among the relabellings (a relabelling always counts itself)
-  list(perm_low  = pmax(1, count_reaching(perm_weak, perm_strong)) / (reps + 1),
-       perm_high = count_reaching(perm_strong, perm_weak) / (reps + 1),
+  perm_low  <- pmax(1, count_reaching(perm_weak, perm_strong))
+  perm_high <- count_reaching(perm_strong, perm_weak)
+  # Textbook rule: the observed labelling is ranked with them. It certainly
+  # counts if its weakest value reaches the relabelling's strongest, and
+  # possibly counts if its strongest reaches the relabelling's weakest.
+  if(rule == "textbook"){
+    perm_low  <- perm_low  + (as.vector(obs_weak) >= perm_strong)
+    perm_high <- perm_high + (as.vector(obs_strong) >= perm_weak)
+  }
+
+  list(perm_low  = perm_low / (reps + 1),
+       perm_high = perm_high / (reps + 1),
        obs_low   = (1 + count_reaching(perm_weak, obs_strong)) / (reps + 1),
        obs_high  = (1 + count_reaching(perm_strong, obs_weak)) / (reps + 1))
 }
@@ -485,12 +559,14 @@ stage_one_bounds <- function(lines, i, a, b, combn){
 
 # Two-stage version of npc_box_p(). Stage-one bounds depend only on one
 # outcome's interval, so they are kept in `cache` and reused across boxes.
-strata_box_p <- function(lines, lower, upper, combn, cache = NULL){
+strata_box_p <- function(lines, lower, upper, combn, cache = NULL, rule = "textbook"){
+  # Stage-one bounds depend on the combining function too
+  combn_name <- if(is.character(combn)) combn else "function"
   bounds <- lapply(seq_along(lower), function(i){
-    key <- sprintf("%d %.17g %.17g", i, lower[i], upper[i])
+    key <- sprintf("%s %s %d %.17g %.17g", rule, combn_name, i, lower[i], upper[i])
     found <- if(is.null(cache)) NULL else cache[[key]]
     if(is.null(found)){
-      found <- stage_one_bounds(lines, i, lower[i], upper[i], combn)
+      found <- stage_one_bounds(lines, i, lower[i], upper[i], combn, rule)
       if(!is.null(cache)) cache[[key]] <- found
     }
     found
@@ -511,10 +587,14 @@ strata_box_p <- function(lines, lower, upper, combn, cache = NULL){
 #' @param lines Output of [shift_lines()] or [strata_lines()]
 #' @param shift One shift value per outcome
 #' @param combn Combining function across strata (ignored without strata)
+#' @param rule Counting rule, as in [npc_shift_p()]. Without strata the
+#'   observed partial p-values are the same under both rules.
 #' @return One p-value per outcome
 #' @export
-npc_partial_p <- function(lines, shift, combn = "tippett"){
+npc_partial_p <- function(lines, shift, combn = "tippett",
+                          rule = c("textbook", "package")){
+  rule <- match.arg(rule)
   sapply(seq_along(shift), function(i)
-    if(is.null(lines$strata)) partial_p_bounds(lines, i, shift[i], shift[i])$obs_low
-    else stage_one_bounds(lines, i, shift[i], shift[i], combn)$obs_low)
+    if(is.null(lines$strata)) partial_p_bounds(lines, i, shift[i], shift[i], rule)$obs_low
+    else stage_one_bounds(lines, i, shift[i], shift[i], combn, rule)$obs_low)
 }

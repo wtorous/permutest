@@ -12,7 +12,8 @@ npc_lower_end(
   alpha = 0.05,
   combn = "tippett",
   max_depth = 8,
-  max_boxes = 20000
+  max_boxes = 20000,
+  rule = c("textbook", "package")
 )
 }
 \arguments{
@@ -29,6 +30,8 @@ npc_lower_end(
 \item{max_depth}{Number of times each side of a box may be halved}
 
 \item{max_boxes}{Give up after examining this many boxes}
+
+\item{rule}{Counting rule, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 }
 \value{
 \code{c(low, high, boxes)}: the lower end of the set within the search
