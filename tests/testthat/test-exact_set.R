@@ -195,8 +195,8 @@ test_that("decided boxes agree with the exact set", {
       checked <- checked + 1
     }
     expect_gt(checked, 100)
-    # Package-rule boxes: that p-value is never smaller than the textbook
-    # one, so an "out" box of npc_box_set() holds no shift of the exact set
+    # An "out" box of npc_box_set() holds no shift of the exact set (under
+    # either rule: the package-rule p-value is never below the textbook one)
     boxes <- npc_box_set(lines, corner, corner + 2, max_depth = 5)
     out <- boxes[boxes$status == "out", ]
     cells <- exact_set(ax)
@@ -221,5 +221,70 @@ test_that("an upper limit on the shifts changes nothing below it", {
     }
     expect_equal(as.numeric(exact_volume(part, lowest - 0.5, lowest + 1.5)),
                  as.numeric(exact_volume(whole, lowest - 0.5, lowest + 1.5)))
+  }
+})
+
+
+# ---- against the package's own textbook rule (npc_shift_p, npc_box_set) ----
+
+# Shifts for comparing the two codes. On exact data: breaks that are binary
+# fractions (the shifted sums are then exact, so ties are true ties in both
+# codes), points of a grid of sixteenths, and random points. On continuous
+# data: random points and points just beside a break.
+comparison_shifts <- function(ax, n_points, exact_data){
+  d <- length(ax$axes)
+  t(sapply(seq_len(n_points), function(t) sapply(seq_len(d), function(i){
+    breaks <- ax$axes[[i]]$breaks
+    low <- breaks[seq_len(min(length(breaks), 80))]
+    dyadic <- low[abs(low * 64 - round(low * 64)) < 1e-12]
+    kind <- sample(3, 1)
+    if(exact_data && kind == 1 && length(dyadic) > 0) return(round(dyadic[sample.int(length(dyadic), 1)] * 64) / 64)
+    if(!exact_data && kind == 1) return(low[sample.int(length(low), 1)] + sample(c(-1, 1), 1) * 1e-7)
+    if(exact_data && kind == 2) return(round(runif(1, breaks[1] - 0.5, breaks[1] + 2) * 16) / 16)
+    runif(1, breaks[1] - 0.5, breaks[1] + 2)
+  })))
+}
+
+test_that("exact_p and exact_member agree with npc_shift_p(rule = 'textbook')", {
+  set.seed(107)
+  on_break <- 0
+  for(kind in c("normal", "integer", "ratings")){
+    for(d in 1:3){
+      lines <- test_lines(8, 8, d, kind, 199, 60 + d)
+      ax <- exact_axes(lines, alpha = 0.05)
+      shifts <- matrix(comparison_shifts(ax, 80, kind != "normal"), ncol = d)
+      for(row in seq_len(nrow(shifts))){
+        shift <- shifts[row, ]
+        p <- npc_shift_p(lines, shift, "tippett", rule = "textbook")
+        expect_equal(exact_p(ax, shift), p)
+        expect_identical(as.vector(exact_member(ax, shift)), p > 0.05)
+        on_break <- on_break + any(sapply(seq_len(d), function(i) shift[i] %in% ax$axes[[i]]$breaks))
+      }
+    }
+  }
+  expect_gt(on_break, 100)        # many of the shifts really were on breaks
+})
+
+test_that("decided boxes of npc_box_set(rule = 'textbook') agree with exact_member", {
+  set.seed(108)
+  for(kind in c("normal", "integer", "ratings")){
+    for(d in 2:3){
+      lines <- test_lines(10, 10, d, kind, 199, 70 + d)
+      ax <- exact_axes(lines)
+      corner <- floor(sapply(ax$axes, function(a) a$breaks[1])) - 0.5   # binary fractions
+      boxes <- npc_box_set(lines, corner, corner + 2, combn = "tippett", max_depth = 7 - d, rule = "textbook")
+      decided <- boxes[boxes$status != "undecided", ]
+      expect_gt(sum(decided$status == "in"), 5)
+      expect_gt(sum(decided$status == "out"), 5)
+      for(row in seq_len(nrow(decided))){
+        lower <- unlist(decided[row, paste0("lower_", seq_len(d))])
+        upper <- unlist(decided[row, paste0("upper_", seq_len(d))])
+        # the two corners, the centre and three random points (faces are part of a box)
+        shifts <- rbind(lower, upper, (lower + upper) / 2,
+                        matrix(runif(3 * d, lower, upper), 3, d, byrow = TRUE))
+        member <- apply(shifts, 1, function(shift) exact_member(ax, shift))
+        expect_true(all(member == (decided$status[row] == "in")))
+      }
+    }
   }
 })

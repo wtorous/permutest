@@ -378,9 +378,9 @@ exact_member <- function(ax, shift){
 
 #' Textbook-rule Tippett p-value at a shift
 #'
-#' The observed labelling and the relabellings are ranked together (compare
-#' [npc_shift_p()], which ranks each relabelling among the relabellings only
-#' and so can be larger by 1 / (N + 1) or more).
+#' The observed labelling and the relabellings are ranked together: the
+#' p-value of [npc_shift_p()] with `combn = "tippett"` and its default
+#' `rule = "textbook"`.
 #'
 #' Where the p-value is at most `need / (N + 1)` and no coordinate is below
 #' its axis it is read off the prepared axes, with ties exactly as they are
