@@ -205,3 +205,21 @@ test_that("decided boxes agree with the exact set", {
                        cells$lower_2 < out$upper_2[row] & cells$upper_2 > out$lower_2[row]))
   }
 })
+
+test_that("an upper limit on the shifts changes nothing below it", {
+  set.seed(106)
+  for(kind in c("normal", "integer")){
+    lines <- test_lines(10, 10, 2, kind, 199, 60)
+    whole <- exact_axes(lines)
+    lowest <- sapply(whole$axes, function(a) a$breaks[1])
+    part <- exact_axes(lines, upper = lowest + 1.5)
+    expect_lt(length(part$axes[[1]]$breaks), length(whole$axes[[1]]$breaks))
+    for(t in 1:200){
+      shift <- sapply(part$axes, function(a) if(runif(1) < 0.5) sample(a$breaks, 1) else
+        runif(1, a$breaks[1] - 0.2, a$upper))
+      expect_equal(exact_p(part, shift), exact_p(whole, shift))
+    }
+    expect_equal(as.numeric(exact_volume(part, lowest - 0.5, lowest + 1.5)),
+                 as.numeric(exact_volume(whole, lowest - 0.5, lowest + 1.5)))
+  }
+})
