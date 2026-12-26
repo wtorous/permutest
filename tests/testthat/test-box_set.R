@@ -27,7 +27,7 @@ test_that("count_at_least agrees with counting line by line", {
   a <- -0.5; b <- 0.75
   by_hand <- sapply(seq_along(x), function(j)
     sum(x + a * k >= x[j] + a * k[j] & x + b * k >= x[j] + b * k[j]))
-  expect_equal(count_at_least(x, k, x, k, a, b), by_hand)
+  expect_equal(count_at_least(slope_groups(x, k), x, k, a, b), by_hand)
 })
 
 test_that("npc_shift_p reproduces npc() for Tippett, with and without strata", {

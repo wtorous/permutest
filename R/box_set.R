@@ -57,8 +57,9 @@ relabel_set <- function(df, group_col, strata_col = NULL, reps = 1000, seed = NU
 #' @param treatment_value The group label that counts as treated; default is
 #'   the first label in df, as in [permutation_test()]
 #' @return A list: `obs` (observed treated sums, one per outcome), `sums`
-#'   (relabellings by outcomes matrix of treated sums) and `moved` (number of
-#'   units each relabelling moves from control to treatment)
+#'   (relabellings by outcomes matrix of treated sums), `moved` (number of
+#'   units each relabelling moves from control to treatment) and `groups`
+#'   (for each outcome, the same lines sorted for fast counting)
 #' @export
 shift_lines <- function(df, group_col, outcome_cols, perm_set,
                         treatment_value = unique(df[[group_col]])[1]){
@@ -67,13 +68,33 @@ shift_lines <- function(df, group_col, outcome_cols, perm_set,
   treated <- df[[group_col]] == treatment_value
   perm_treated <- perm_set == treatment_value
 
-  list(obs   = colSums(y[treated, , drop = FALSE]),
-       sums  = perm_treated %*% y,
-       moved = as.vector(perm_treated %*% !treated))
+  lines <- list(obs   = colSums(y[treated, , drop = FALSE]),
+                sums  = perm_treated %*% y,
+                moved = as.vector(perm_treated %*% !treated))
+  lines$groups <- lapply(seq_along(outcome_cols), function(i)
+    slope_groups(lines$sums[, i], lines$moved))
+  lines
 }
 
 
-# For each target line (xt, kt): how many relabelling lines (x, k) are at
+# Lines (x, k) arranged for counting: sorted by slope k and, within a slope,
+# by intercept x. Lines with slope `slope[g]` are `x[(start[g] + 1):start[g + 1]]`.
+# Sorting once here saves sorting again for every interval.
+slope_groups <- function(x, k){
+  x <- as.numeric(x)
+  k <- as.numeric(k)
+  list(x = x[order(k, x)], slope = sort(unique(k)),
+       start = c(0L, cumsum(tabulate(match(k, sort(unique(k)))))))
+}
+
+# The sorted lines of outcome i (made on the spot for a `lines` list that
+# was not built by shift_lines())
+outcome_groups <- function(lines, i){
+  if(is.null(lines$groups)) slope_groups(lines$sums[, i], lines$moved) else lines$groups[[i]]
+}
+
+
+# For each target line (xt, kt): how many of the lines in `groups` are at
 # least as high as it at BOTH ends of the interval [a, b]. With a = b this is
 # the count at one point.
 #
@@ -82,11 +103,11 @@ shift_lines <- function(df, group_col, outcome_cols, perm_set,
 # and, both sides being linear in theta, on all of [a, b] exactly when that
 # holds at a and at b. Relabellings with the same k_l share the right-hand
 # side, so one sorted lookup per value of k does the count (slope groups).
-count_at_least <- function(x, k, xt, kt, a, b = a){
+count_at_least <- function(groups, xt, kt, a, b = a){
   total <- numeric(length(xt))
-  for(g in unique(k)){
-    x_group <- sort(x[k == g])
-    threshold <- xt + pmax(a * (kt - g), b * (kt - g))
+  for(g in seq_along(groups$slope)){
+    x_group <- groups$x[seq.int(groups$start[g] + 1, groups$start[g + 1])]
+    threshold <- xt + pmax(a * (kt - groups$slope[g]), b * (kt - groups$slope[g]))
     total <- total + length(x_group) -
       findInterval(threshold, x_group, left.open = TRUE)
   }
@@ -102,18 +123,24 @@ partial_p_bounds <- function(lines, i, a, b){
   x <- lines$sums[, i]
   k <- lines$moved
   reps <- length(k)
+  groups <- outcome_groups(lines, i)
 
-  at_a <- count_at_least(x, k, x, k, a)
-  at_b <- count_at_least(x, k, x, k, b)
-  both <- count_at_least(x, k, x, k, a, b)
+  if(a == b){
+    perm_low <- perm_high <- count_at_least(groups, x, k, a)
+  } else {
+    both <- count_at_least(groups, x, k, a, b)       # outranked at both ends
+    perm_low  <- both
+    perm_high <- count_at_least(groups, x, k, a) +   # outranked at either end
+                 count_at_least(groups, x, k, b) - both
+  }
 
   # The observed line is flat and every other line rises with theta, so the
   # observed count only grows: smallest at a, largest at b.
-  obs_a <- 1 + count_at_least(x, k, lines$obs[i], 0, a)
-  obs_b <- 1 + count_at_least(x, k, lines$obs[i], 0, b)
+  obs_a <- 1 + count_at_least(groups, lines$obs[i], 0, a)
+  obs_b <- 1 + count_at_least(groups, lines$obs[i], 0, b)
 
-  list(perm_low  = both / (reps + 1),                  # outranked at both ends
-       perm_high = (at_a + at_b - both) / (reps + 1),  # outranked at either end
+  list(perm_low  = perm_low / (reps + 1),
+       perm_high = perm_high / (reps + 1),
        obs_low   = obs_a / (reps + 1),
        obs_high  = obs_b / (reps + 1))
 }
