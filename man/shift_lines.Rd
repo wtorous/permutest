@@ -26,8 +26,11 @@ the first label in df, as in \code{\link[=permutation_test]{permutation_test()}}
 }
 \value{
 A list: \code{obs} (observed treated sums, one per outcome), \code{sums}
-(relabellings by outcomes matrix of treated sums) and \code{moved} (number of
-units each relabelling moves from control to treatment)
+(relabellings by outcomes matrix of treated sums), \code{moved} (number of
+units each relabelling moves from control to treatment), \code{groups}
+(for each outcome, the same lines sorted for fast counting) and \code{pool}
+(\code{groups} with the observed labelling as one more line, for the
+textbook counting rule)
 }
 \description{
 Write every relabelling's statistic as a line in the shift

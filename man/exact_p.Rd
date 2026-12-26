@@ -15,9 +15,9 @@ exact_p(ax, shift)
 The p-value
 }
 \description{
-The observed labelling and the relabellings are ranked together (compare
-\code{\link[=npc_shift_p]{npc_shift_p()}}, which ranks each relabelling among the relabellings only
-and so can be larger by 1 / (N + 1) or more).
+The observed labelling and the relabellings are ranked together: the
+p-value of \code{\link[=npc_shift_p]{npc_shift_p()}} with \code{combn = "tippett"} and its default
+\code{rule = "textbook"}.
 }
 \details{
 Where the p-value is at most \code{need / (N + 1)} and no coordinate is below
