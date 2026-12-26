@@ -64,7 +64,8 @@ test_that("effect_p matches the definition, for two and three parameters", {
   for(p in 2:3){
     H <- made$H[, 1:p]
     W <- solve(crossprod(H))
-    lines <- effect_lines(df, "group", "y", H, perm_set)
+    lines <- effect_lines(df, "group", "y", H, perm_set,
+                          treatment_value = 1)
     for(eta in list(c(0, 0, 0), c(1, 0.5, -0.5), c(0.3, -1, 2))){
       eta <- eta[1:p]
       control_outcome <- df$y - (df$group == 1) * as.vector(H %*% eta)
@@ -75,10 +76,25 @@ test_that("effect_p matches the definition, for two and three parameters", {
   }
 })
 
+test_that("the observed statistic is zero at the least-squares estimate", {
+  # as for the residualised statistic of the project notes: the region is
+  # centred where the regression ellipse is
+  made <- make_effect_data(31)
+  df <- made$df
+  perm_set <- relabel_set(df, "group", reps = 99, seed = 32)
+  lines <- effect_lines(df, "group", "y", made$H, perm_set, treatment_value = 1)
+  fit <- stats::lm.fit(cbind(made$H, (df$group == 1) * made$H), df$y)
+  estimate <- fit$coefficients[4:6]
+  observed <- lines$start[1, ] + sapply(lines$slopes, function(slope) slope[1, ]) %*% estimate
+  expect_lt(max(abs(observed)), 1e-10)
+  expect_equal(effect_p(lines, estimate), 1)
+})
+
 test_that("with one parameter effect_p is the two-sided test of a constant shift", {
   df <- make_effect_data(3)$df
   perm_set <- relabel_set(df, "group", reps = 99, seed = 4)
-  lines <- effect_lines(df, "group", "y", H = cbind(rep(1, nrow(df))), perm_set)
+  lines <- effect_lines(df, "group", "y", H = cbind(rep(1, nrow(df))), perm_set,
+                        treatment_value = 1)
   for(shift in c(0, 0.75, 2)){
     shifted <- df$y - shift * (df$group == 1)
     perm <- abs(apply(perm_set == 1, 1, function(t) mean(shifted[t]) - mean(shifted[!t])))
@@ -91,7 +107,7 @@ test_that("location-scale p-value matches the definition", {
   df <- make_scale_data(5)
   perm_set <- relabel_set(df, "group", reps = 99, seed = 6)
   W <- matrix(c(2, 0.3, 0.3, 1), 2)
-  lines <- location_scale_lines(df, "group", "y", perm_set, W = W)
+  lines <- location_scale_lines(df, "group", "y", perm_set, W = W, treatment_value = 1)
   one <- rep(1, nrow(df))
   for(ab in list(c(0, 1), c(1, 1.5), c(-0.5, 0.7), c(2, 3))){
     control_outcome <- ifelse(df$group == 1, (df$y - ab[1]) / ab[2], df$y)
@@ -120,7 +136,8 @@ test_that("effect box bounds hold at every point tried", {
     perm_set <- relabel_set(made$df, "group", reps = 199, seed = 9)
     set.seed(10)
     for(p in 1:3){
-      lines <- effect_lines(made$df, "group", "y", made$H[, 1:p, drop = FALSE], perm_set)
+      lines <- effect_lines(made$df, "group", "y", made$H[, 1:p, drop = FALSE], perm_set,
+                          treatment_value = 1)
       for(trial in 1:40){
         lower <- round(runif(p, -2, 2) * 8) / 8
         upper <- lower + sample(c(0.03125, 0.125, 0.5, 2), p, replace = TRUE)
@@ -137,7 +154,7 @@ test_that("effect box bounds hold at every point tried", {
 test_that("location-scale box bounds hold at every point tried", {
   df <- make_scale_data(11)
   perm_set <- relabel_set(df, "group", reps = 199, seed = 12)
-  lines <- location_scale_lines(df, "group", "y", perm_set)
+  lines <- location_scale_lines(df, "group", "y", perm_set, treatment_value = 1)
   set.seed(13)
   for(trial in 1:60){
     lower <- c(runif(1, -0.5, 2), runif(1, -1, 2))        # a box of (c, e)
@@ -154,7 +171,8 @@ test_that("with every labelling listed, the observed one and its mirror always c
   df <- made$df
   treated_sets <- combn(8, 4)
   perm_set <- t(apply(treated_sets, 2, function(units) ifelse(1:8 %in% units, 1, 2)))
-  lines <- effect_lines(df, "group", "y", made$H[, 1:2], perm_set)
+  lines <- effect_lines(df, "group", "y", made$H[, 1:2], perm_set,
+                          treatment_value = 1)
   expect_equal(sum(lines$same[-1]), 2)
   set.seed(15)
   for(trial in 1:50){
@@ -170,7 +188,8 @@ test_that("with every labelling listed, the observed one and its mirror always c
 test_that("effect_box_set labels no point wrongly and tiles the starting box", {
   made <- make_effect_data(16, n = 40)
   perm_set <- relabel_set(made$df, "group", reps = 199, seed = 17)
-  lines <- effect_lines(made$df, "group", "y", made$H[, 1:2], perm_set)
+  lines <- effect_lines(made$df, "group", "y", made$H[, 1:2], perm_set,
+                          treatment_value = 1)
   boxes <- effect_box_set(lines, lower = c(-2, -3), upper = c(4, 3), alpha = 0.1,
                           max_depth = 6)
   expect_equal(names(boxes), c("lower_1", "lower_2", "upper_1", "upper_2",
@@ -187,7 +206,8 @@ test_that("effect_box_set labels no point wrongly and tiles the starting box", {
 test_that("three-parameter box set labels no point wrongly", {
   made <- make_effect_data(19, n = 40)
   perm_set <- relabel_set(made$df, "group", reps = 99, seed = 20)
-  lines <- effect_lines(made$df, "group", "y", made$H, perm_set)
+  lines <- effect_lines(made$df, "group", "y", made$H, perm_set,
+                          treatment_value = 1)
   boxes <- effect_box_set(lines, lower = c(-2, -3, -3), upper = c(4, 3, 3),
                           alpha = 0.1, max_depth = 4)
   expect_true(all(c("in", "out") %in% boxes$status))
@@ -203,7 +223,8 @@ test_that("effect modification region is about the size of the F ellipse (printe
   H <- cbind(1, df$x - mean(df$x))
   df$y <- 0.5 * df$x + rnorm(n) + (df$group == 1) * as.vector(H %*% c(1, 0.5))
   perm_set <- relabel_set(df, "group", reps = 999, seed = 23)
-  lines <- effect_lines(df, "group", "y", H, perm_set)
+  lines <- effect_lines(df, "group", "y", H, perm_set,
+                          treatment_value = 1)
 
   # Classical 95% region for eta from the regression of y on H and treated * H
   treated <- df$group == 1
@@ -229,11 +250,13 @@ test_that("effect modification region is about the size of the F ellipse (printe
   expect_true(all(boxes$status[edge] == "out"))
 })
 
-test_that("location-scale region is bounded and holds the true (a, b)", {
+test_that("location-scale region holds the true (a, b)", {
+  # For this dataset the region is bounded; with 30 units a side it often is
+  # not (the statistic has little power against a very large scale b).
   df <- make_scale_data(24)                       # a = 1, b = 1.5
   truth <- c(1 / 1.5, 1 / 1.5)                    # as (c, e) = (1 / b, a / b)
   perm_set <- relabel_set(df, "group", reps = 499, seed = 25)
-  lines <- location_scale_lines(df, "group", "y", perm_set)
+  lines <- location_scale_lines(df, "group", "y", perm_set, treatment_value = 1)
   boxes <- effect_box_set(lines, lower = c(0, -1), upper = c(2, 3),
                           max_depth = 6, lift = location_scale_lift)
   expect_true(boxes$status[which_box(boxes, truth)] %in% c("in", "undecided"))
