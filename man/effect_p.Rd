@@ -7,7 +7,8 @@
 effect_p(lines, eta, lift = NULL)
 }
 \arguments{
-\item{lines}{Output of \code{\link[=effect_lines]{effect_lines()}} or \code{\link[=location_scale_lines]{location_scale_lines()}}}
+\item{lines}{Output of \code{\link[=effect_lines]{effect_lines()}}, \code{\link[=location_scale_lines]{location_scale_lines()}} or
+\code{\link[=effect_f_lines]{effect_f_lines()}} (the randomization F statistic)}
 
 \item{eta}{One value per parameter}
 

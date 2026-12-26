@@ -190,13 +190,15 @@ location_scale_lift <- function(lower, upper){
 #' (1 + number of relabellings whose statistic is at least the observed one)
 #' / (1 + number of relabellings), the counting rule of [npc()].
 #'
-#' @param lines Output of [effect_lines()] or [location_scale_lines()]
+#' @param lines Output of [effect_lines()], [location_scale_lines()] or
+#'   [effect_f_lines()] (the randomization F statistic)
 #' @param eta One value per parameter
 #' @param lift Optional function that places a box of `eta` among the
 #'   parameters of `lines`, such as [location_scale_lift()]
 #' @return The p-value
 #' @export
 effect_p <- function(lines, eta, lift = NULL){
+  if(inherits(lines, "effect_f_lines")) return(effect_f_p(lines, eta))
   effect_box_p(lines, lower = eta, upper = eta, lift = lift)[["p_low"]]
 }
 
