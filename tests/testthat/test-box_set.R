@@ -247,3 +247,75 @@ test_that("two-stage box bounds hold and labels agree with the box set", {
     }
   }
 })
+
+# A list of treated-unit strings such as "124" as a matrix of relabellings
+labellings <- function(treated_units, n, treated = "t", control = "c")
+  t(sapply(treated_units, function(units){
+    group <- rep(control, n)
+    group[as.integer(strsplit(units, "")[[1]])] <- treated
+    group
+  }, USE.NAMES = FALSE))
+
+test_that("a relabelling equal to the observed labelling ties with it exactly", {
+  # smallest case: the only relabelling is the observed labelling
+  df <- data.frame(g = c(1, 1, 1, 2), y = c(0.1, 0.4, 0.1, 0))
+  lines <- shift_lines(df, "g", "y", matrix(df$g, nrow = 1))
+  expect_true(lines$sums[1, 1] == lines$obs[1])
+
+  # continuous data, 5 v 5: the observed labelling is drawn among the 199
+  set.seed(9)
+  df <- data.frame(group = rep(c("t", "c"), each = 5),
+                   y1 = rnorm(10) + rep(1:0, each = 5),
+                   y2 = rnorm(10) + rep(1:0, each = 5))
+  perm_set <- relabel_set(df, "group", reps = 199)
+  lines <- shift_lines(df, "group", c("y1", "y2"), perm_set, "t")
+  expect_true(any(lines$moved == 0))
+  expected <- suppressWarnings(
+    npc(df, "group", c("y1", "y2"), shift = c(1, 1), combn = "tippett", perm_set = perm_set))
+  expect_equal(npc_shift_p(lines, c(1, 1), "tippett"), expected$omnibus_p)
+  expect_equal(npc_shift_p(lines, c(1, 1), "tippett"), 0.125)
+})
+
+test_that("the two-stage p-value is right when strata are often left unchanged", {
+  # 6 blocks of 3 treated + 1 control: most relabellings leave a block as it was
+  set.seed(31)
+  df <- data.frame(group = rep(c(1, 1, 1, 2), 6), block = rep(1:6, each = 4),
+                   y1 = rnorm(24), y2 = rnorm(24))
+  perm_set <- relabel_set(df, "group", "block", reps = 99, seed = 31)
+  lines <- strata_lines(df, "group", c("y1", "y2"), "block", perm_set)
+  by_hand <- two_stage_by_hand(df, c("y1", "y2"), perm_set, c(0, 0),
+                               function(p) -2 * sum(log(p)))
+  expect_equal(npc_shift_p(lines, c(0, 0), "fisher"), by_hand)
+  expect_equal(npc_shift_p(lines, c(0, 0), "fisher"), 0.93)
+})
+
+test_that("bad inputs are refused", {
+  df <- make_data(32)
+  perm_set <- relabel_set(df, "group", strata_col = "block", reps = 19, seed = 33)
+  lines <- shift_lines(df, "group", outcomes[1:2], perm_set)
+  by_block <- strata_lines(df, "group", outcomes[1:2], "block", perm_set)
+
+  expect_error(npc_box_p(lines, c(0, 0), c(1, -1)))                  # lower > upper
+  expect_error(npc_box_set(lines, c(0, 0), c(1, 1), combn = "fisher",
+                           inner_corner = c(0, 0)), "tippett")
+  expect_error(shift_lower_bound(by_block), "strata_lines")
+  expect_error(tippett_band(by_block), "strata_lines")
+
+  # a relabelling with a different number of treated units
+  perm_set[1, ] <- 1
+  expect_error(shift_lines(df, "group", outcomes[1:2], perm_set))
+  # relabellings not made within strata
+  loose <- relabel_set(df, "group", reps = 19, seed = 34)
+  expect_error(strata_lines(df, "group", outcomes[1:2], "block", loose))
+})
+
+test_that("shift_lower_bound is right when level * (N + 1) is a whole number", {
+  df <- make_data(35, integer = TRUE)
+  perm_set <- relabel_set(df, "group", reps = 99, seed = 36)
+  lines <- shift_lines(df, "group", "y1", perm_set)
+  for(level in c(0.29, 0.57, 0.58, 0.05)){               # 0.29 * 100 < 29 in doubles
+    bound <- shift_lower_bound(lines, level)
+    expect_gt(npc_partial_p(lines, bound), level)
+    expect_lte(npc_partial_p(lines, bound - 1e-6), level)
+  }
+})

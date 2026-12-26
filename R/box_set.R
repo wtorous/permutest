@@ -67,9 +67,18 @@ shift_lines <- function(df, group_col, outcome_cols, perm_set,
   treated <- df[[group_col]] == treatment_value
   perm_treated <- perm_set == treatment_value
 
-  list(obs   = colSums(y[treated, , drop = FALSE]),
-       sums  = perm_treated %*% y,
-       moved = as.vector(perm_treated %*% !treated))
+  obs   <- colSums(y[treated, , drop = FALSE])
+  sums  <- perm_treated %*% y
+  moved <- as.vector(perm_treated %*% !treated)
+
+  # The lines are only right if every relabelling treats the same number of units
+  stopifnot(rowSums(perm_treated) == sum(treated))
+  # A relabelling that moves nobody IS the observed labelling. colSums() and
+  # %*% can differ in the last bit, so give it the observed sums bit for bit.
+  same <- moved == 0
+  sums[same, ] <- rep(obs, each = sum(same))
+
+  list(obs = obs, sums = sums, moved = moved)
 }
 
 
@@ -160,6 +169,7 @@ npc_shift_p <- function(lines, shift, combn = "tippett"){
 #'   shift in the box
 #' @export
 npc_box_p <- function(lines, lower, upper, combn = "tippett", cache = NULL){
+  stopifnot(length(lower) == length(upper), lower <= upper)
   if(!is.null(lines$strata)) return(strata_box_p(lines, lower, upper, combn, cache))
   d <- length(lower)
   reps <- length(lines$moved)
@@ -227,6 +237,9 @@ omnibus_bounds <- function(perm_low, perm_high, obs_low, obs_high, combn){
 #' table(boxes$status)
 npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
                         max_depth = 6, inner_corner = NULL){
+  # The corner comes from the Tippett sandwich; it means nothing otherwise
+  if(!is.null(inner_corner) && !identical(combn, "tippett"))
+    stop("inner_corner can only be used with combn = 'tippett'")
   d <- length(lower)
   cache <- new.env()
   to_do <- list(list(lower = lower, upper = upper, depth = 0))
@@ -277,12 +290,14 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
 #' @return One lower bound per outcome (-Inf if the test never rejects)
 #' @export
 shift_lower_bound <- function(lines, level = 0.05){
+  if(!is.null(lines$strata)) stop("shift_lower_bound() needs shift_lines() output, not strata_lines()")
   reps <- length(lines$moved)
   moves <- lines$moved > 0
   # Relabellings that move nobody equal the observed labelling and always
   # count. The others start counting once theta reaches their crossing point.
   always <- 1 + sum(!moves)
-  needed <- floor(level * (reps + 1)) + 1 - always
+  # (1e-9: level * (reps + 1) can land just below a whole number, e.g. 0.29 * 100)
+  needed <- floor(level * (reps + 1) + 1e-9) + 1 - always
   sapply(seq_along(lines$obs), function(i){
     if(needed <= 0) return(-Inf)
     crossing <- (lines$obs[i] - lines$sums[moves, i]) / lines$moved[moves]
@@ -305,6 +320,7 @@ shift_lower_bound <- function(lines, level = 0.05){
 #' @return A list with the corners `outer` and `inner`, one value per outcome
 #' @export
 tippett_band <- function(lines, alpha = 0.05){
+  if(!is.null(lines$strata)) stop("tippett_band() needs shift_lines() output, not strata_lines()")
   reps <- length(lines$moved)
   d <- length(lines$obs)
   list(outer = shift_lower_bound(lines, (alpha - 1 / (reps + 1)) / d),
@@ -355,7 +371,8 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
       return(c(low = low, high = box$lower[outcome], boxes = examined))
     }
 
-    sides <- (box$upper - box$lower) / smallest_side      # in units of the smallest side
+    # in units of the smallest side; a side of zero width cannot be cut
+    sides <- ifelse(smallest_side > 0, (box$upper - box$lower) / smallest_side, 0)
     if(max(sides) <= 1){
       undecided_low <- min(undecided_low, box$lower[outcome], na.rm = TRUE)
       next
