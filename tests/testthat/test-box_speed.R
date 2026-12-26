@@ -103,6 +103,43 @@ test_that("compiled and R counts agree, and match counting line by line", {
   }
 })
 
+test_that("rank_range is the smallest and largest rank over the interval", {
+  set.seed(33)
+  for(integer in c(FALSE, TRUE)){
+    x <- if(integer) round(4 * rnorm(60)) else rnorm(60)
+    k <- sample(0:5, 60, replace = TRUE)
+    groups <- slope_groups(x, k)
+    for(interval in list(c(-0.5, 0.75), c(0, 2), c(-3, -2.5))){
+      a <- interval[1]; b <- interval[2]
+      by_hand <- t(sapply(seq_along(x), function(j){
+        # the rank can only change where line j meets another line, so try
+        # the ends, every meeting point, and a point between neighbours
+        meet <- (x[j] - x[k != k[j]]) / (k[k != k[j]] - k[j])
+        meet <- sort(unique(c(a, b, meet[meet > a & meet < b])))
+        thetas <- c(meet, (meet[-1] + meet[-length(meet)]) / 2)
+        ranks <- sapply(thetas, function(theta) sum(x >= x[j] + theta * (k[j] - k)))
+        range(ranks)
+      }))
+      # without a rounding allowance the range is exact
+      compiled <- with_box_options(TRUE, "range", rank_range(groups, x, k, a, b, 0))
+      plain    <- with_box_options(FALSE, "range", rank_range(groups, x, k, a, b, 0))
+      expect_identical(compiled, plain)
+      expect_equal(compiled, by_hand, ignore_attr = TRUE)
+
+      # with one it can only widen
+      compiled <- with_box_options(TRUE, "range", rank_range(groups, x, k, a, b, 1e-9))
+      plain    <- with_box_options(FALSE, "range", rank_range(groups, x, k, a, b, 1e-9))
+      expect_identical(compiled, plain)
+      expect_true(all(compiled[, 1] <= by_hand[, 1] & by_hand[, 2] <= compiled[, 2]))
+
+      # never looser than the counts at the two ends
+      both   <- count_at_least(groups, x, k, a, b)
+      either <- count_at_least(groups, x, k, a) + count_at_least(groups, x, k, b) - both
+      expect_true(all(both <= compiled[, 1] & compiled[, 2] <= either))
+    }
+  }
+})
+
 test_that("box sets equal the line-by-line reference, compiled or not", {
   for(integer in c(FALSE, TRUE)){
     df <- speed_data(34 + integer, integer)
@@ -124,10 +161,72 @@ test_that("three-outcome and stratified box sets do not depend on the compiled c
   perm_set <- relabel_set(df, "group", strata_col = "block", reps = 99, seed = 38)
   for(lines in list(shift_lines(df, "group", c("y1", "y2", "y3"), perm_set),
                     strata_lines(df, "group", c("y1", "y2", "y3"), "block", perm_set))){
-    for(combn in c("tippett", "fisher")){
-      sets <- lapply(c(TRUE, FALSE), function(use_c) with_box_options(use_c, "ends",
-        npc_box_set(lines, c(-2, -2, -2), c(2, 2, 2), alpha = 0.1, combn = combn, max_depth = 3)))
-      expect_identical(sets[[1]], sets[[2]])
+    for(rank_bounds in c("ends", "range")){
+      for(combn in c("tippett", "fisher")){
+        sets <- lapply(c(TRUE, FALSE), function(use_c) with_box_options(use_c, rank_bounds,
+          npc_box_set(lines, c(-2, -2, -2), c(2, 2, 2), alpha = 0.1, combn = combn, max_depth = 3)))
+        expect_identical(sets[[1]], sets[[2]])
+      }
+    }
+  }
+})
+
+test_that("rank-range box sets label no shift wrongly and decide all that the end counts decide", {
+  for(integer in c(FALSE, TRUE)){
+    df <- speed_data(39 + integer, integer)
+    perm_set <- relabel_set(df, "group", strata_col = "block", reps = 99, seed = 41)
+    for(lines in list(shift_lines(df, "group", c("y1", "y2"), perm_set),
+                      strata_lines(df, "group", c("y1", "y2"), "block", perm_set))){
+      for(combn in c("tippett", "fisher", "liptak")){
+        ends <- with_box_options(TRUE, "ends",
+          npc_box_set(lines, c(-2, -2), c(2, 2), alpha = 0.1, combn = combn, max_depth = 4))
+        range <- with_box_options(TRUE, "range",
+          npc_box_set(lines, c(-2, -2), c(2, 2), alpha = 0.1, combn = combn, max_depth = 4))
+        expect_lte(nrow(range), nrow(ends))
+
+        # every box decided by the end counts lies in range boxes with the same label
+        kept <- sapply(which(ends$status != "undecided"), function(row){
+          overlaps <- range$lower_1 < ends$upper_1[row] & ends$lower_1[row] < range$upper_1 &
+                      range$lower_2 < ends$upper_2[row] & ends$lower_2[row] < range$upper_2
+          all(range$status[overlaps] == ends$status[row])
+        })
+        expect_true(all(kept))
+
+        # and no decided box is contradicted by the exact p-value
+        set.seed(42)
+        for(point in 1:60){
+          theta <- if(point %% 2 == 0) runif(2, -2, 2) else round(runif(2, -2, 2) * 16) / 16
+          theta <- pmin(theta, 2 - 1e-9)
+          status <- range$status[box_holding(range, theta)]
+          p <- npc_shift_p(lines, theta, combn)
+          expect_true(status == "undecided" || (status == "in") == (p > 0.1))
+        }
+      }
+    }
+  }
+})
+
+test_that("rank-range box bounds hold at sampled shifts and sit inside the end-count bounds", {
+  for(integer in c(FALSE, TRUE)){
+    df <- speed_data(43 + integer, integer)
+    perm_set <- relabel_set(df, "group", reps = 99, seed = 45)
+    lines <- shift_lines(df, "group", c("y1", "y2", "y3"), perm_set)
+    set.seed(46)
+    for(combn in c("tippett", "fisher", "liptak")){
+      for(trial in 1:10){
+        lower <- round(runif(3, -2, 1) * 8) / 8
+        upper <- lower + sample(c(0.125, 0.5, 1), 3, replace = TRUE)
+        ends  <- with_box_options(TRUE, "ends", npc_box_p(lines, lower, upper, combn))
+        range <- with_box_options(TRUE, "range", npc_box_p(lines, lower, upper, combn))
+        expect_true(ends[["p_low"]] <= range[["p_low"]] && range[["p_high"]] <= ends[["p_high"]])
+        for(point in 1:10){
+          # half the points on the grid of eighths, where integer data tie
+          theta <- if(point %% 2 == 0) runif(3, lower, upper) else
+                   lower + (upper - lower) * sample(0:8, 3, replace = TRUE) / 8
+          p <- npc_shift_p(lines, theta, combn)
+          expect_true(range[["p_low"]] <= p && p <= range[["p_high"]])
+        }
+      }
     }
   }
 })

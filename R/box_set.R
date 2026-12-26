@@ -121,10 +121,52 @@ count_at_least <- function(groups, xt, kt, a, b = a){
 }
 
 
+# For each target line (xt, kt): the smallest and the largest number of lines
+# at least as high as it at any single theta in [a, b] (two columns).
+#
+# A line that is at least as high as the target at both ends counts
+# throughout; one that is so at neither end never counts. A steeper line that
+# is lower at a and at least as high at b counts from the point where the two
+# meet onwards ("up"); a flatter line that is at least as high at a and lower
+# at b counts up to the meeting point ("down"). So the count at theta is
+#     always + #{up meeting points <= theta} + #{down meeting points >= theta},
+# which is largest at a meeting point, and smallest at an end of the interval
+# or just after a meeting point. Meeting points closer together than `tol`
+# (rounding error) are taken in whichever order widens the range.
+rank_range <- function(groups, xt, kt, a, b, tol){
+  if(use_c()) return(.Call(C_rank_range, groups$x, groups$start, groups$slope,
+                           as.numeric(xt), as.numeric(kt), a, b, tol))
+  x <- groups$x
+  k <- rep(groups$slope, diff(groups$start))
+  range <- matrix(0, length(xt), 2)
+  for(t in seq_along(xt)){
+    at_a <- x >= xt[t] - a * (k - kt[t])
+    at_b <- x >= xt[t] - b * (k - kt[t])
+    meet <- (xt[t] - x) / (k - kt[t])
+    up   <- meet[!at_a & at_b]
+    down <- meet[at_a & !at_b]
+    most <- c(sapply(up,   function(theta) sum(up <= theta) + sum(down >= theta - tol)),
+              sapply(down, function(theta) sum(up <= theta + tol) + sum(down >= theta)))
+    least <- c(sapply(up,   function(theta) sum(up <= theta) + sum(down > theta + tol)),
+               sapply(down, function(theta) sum(up <= theta - tol) + sum(down > theta)))
+    range[t, ] <- sum(at_a & at_b) +
+      c(min(length(up), length(down), unlist(least)), max(0, unlist(most)))
+  }
+  range
+}
+
+
 # Bounds, valid for every theta_i in [a, b], on the partial p-value of each
 # relabelling and of the observed labelling for outcome i. The counting rule
 # is npc()'s: a relabelling is ranked among the relabellings (itself
 # included); the observed labelling against the relabellings, plus one.
+#
+# For the relabellings there are two versions, chosen by
+# options(permutest.rank_bounds = ):
+#   "ends"  (default) counts the lines at least as high at both ends (low)
+#           and at either end (high);
+#   "range" uses the smallest and largest count at any one theta, see
+#           rank_range(). It is never looser than "ends".
 partial_p_bounds <- function(lines, i, a, b){
   x <- lines$sums[, i]
   k <- lines$moved
@@ -133,6 +175,11 @@ partial_p_bounds <- function(lines, i, a, b){
 
   if(a == b){
     perm_low <- perm_high <- count_at_least(groups, x, k, a)
+  } else if(getOption("permutest.rank_bounds", "ends") == "range"){
+    tol <- 1e-13 * (max(abs(x)) + max(k) * max(abs(a), abs(b)))
+    range <- rank_range(groups, x, k, a, b, tol)
+    perm_low  <- range[, 1]
+    perm_high <- range[, 2]
   } else {
     both <- count_at_least(groups, x, k, a, b)       # outranked at both ends
     perm_low  <- both
