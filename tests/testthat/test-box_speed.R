@@ -84,3 +84,50 @@ test_that("slope_groups keeps every line, sorted within each slope", {
     expect_equal(members, sort(x[k == groups$slope[g]]))
   }
 })
+
+test_that("compiled and R counts agree, and match counting line by line", {
+  set.seed(32)
+  for(integer in c(FALSE, TRUE)){
+    x <- if(integer) round(4 * rnorm(80)) else rnorm(80)
+    k <- sample(0:6, 80, replace = TRUE)
+    groups <- slope_groups(x, k)
+    for(interval in list(c(-0.5, 0.75), c(0.25, 0.25), c(-2, 3))){
+      a <- interval[1]; b <- interval[2]
+      by_hand <- sapply(seq_along(x), function(j)
+        sum(x + a * k >= x[j] + a * k[j] & x + b * k >= x[j] + b * k[j]))
+      compiled <- with_box_options(TRUE, "ends", count_at_least(groups, x, k, a, b))
+      plain    <- with_box_options(FALSE, "ends", count_at_least(groups, x, k, a, b))
+      expect_identical(compiled, plain)
+      expect_equal(compiled, by_hand)
+    }
+  }
+})
+
+test_that("box sets equal the line-by-line reference, compiled or not", {
+  for(integer in c(FALSE, TRUE)){
+    df <- speed_data(34 + integer, integer)
+    perm_set <- relabel_set(df, "group", reps = 99, seed = 36)
+    lines <- shift_lines(df, "group", c("y1", "y2"), perm_set)
+    for(combn in c("tippett", "fisher", "liptak")){
+      expected <- canonical(reference_box_set(lines, c(-2, -2), c(2, 2), 0.1, combn, 3))
+      for(use_c in c(TRUE, FALSE)){
+        boxes <- with_box_options(use_c, "ends",
+          npc_box_set(lines, c(-2, -2), c(2, 2), alpha = 0.1, combn = combn, max_depth = 3))
+        expect_identical(canonical(boxes), expected)
+      }
+    }
+  }
+})
+
+test_that("three-outcome and stratified box sets do not depend on the compiled code", {
+  df <- speed_data(37, integer = TRUE)
+  perm_set <- relabel_set(df, "group", strata_col = "block", reps = 99, seed = 38)
+  for(lines in list(shift_lines(df, "group", c("y1", "y2", "y3"), perm_set),
+                    strata_lines(df, "group", c("y1", "y2", "y3"), "block", perm_set))){
+    for(combn in c("tippett", "fisher")){
+      sets <- lapply(c(TRUE, FALSE), function(use_c) with_box_options(use_c, "ends",
+        npc_box_set(lines, c(-2, -2, -2), c(2, 2, 2), alpha = 0.1, combn = combn, max_depth = 3)))
+      expect_identical(sets[[1]], sets[[2]])
+    }
+  }
+})

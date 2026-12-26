@@ -61,6 +61,7 @@ relabel_set <- function(df, group_col, strata_col = NULL, reps = 1000, seed = NU
 #'   units each relabelling moves from control to treatment) and `groups`
 #'   (for each outcome, the same lines sorted for fast counting)
 #' @export
+#' @useDynLib permutest, .registration = TRUE
 shift_lines <- function(df, group_col, outcome_cols, perm_set,
                         treatment_value = unique(df[[group_col]])[1]){
   y <- as.matrix(df[outcome_cols])
@@ -93,6 +94,9 @@ outcome_groups <- function(lines, i){
   if(is.null(lines$groups)) slope_groups(lines$sums[, i], lines$moved) else lines$groups[[i]]
 }
 
+# Compiled inner loops are used unless options(permutest.use_c = FALSE)
+use_c <- function() getOption("permutest.use_c", TRUE)
+
 
 # For each target line (xt, kt): how many of the lines in `groups` are at
 # least as high as it at BOTH ends of the interval [a, b]. With a = b this is
@@ -104,6 +108,8 @@ outcome_groups <- function(lines, i){
 # holds at a and at b. Relabellings with the same k_l share the right-hand
 # side, so one sorted lookup per value of k does the count (slope groups).
 count_at_least <- function(groups, xt, kt, a, b = a){
+  if(use_c()) return(.Call(C_count_at_least, groups$x, groups$start, groups$slope,
+                           as.numeric(xt), as.numeric(kt), a, b))
   total <- numeric(length(xt))
   for(g in seq_along(groups$slope)){
     x_group <- groups$x[seq.int(groups$start[g] + 1, groups$start[g + 1])]
