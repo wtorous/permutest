@@ -155,7 +155,7 @@ pseudo_inverse <- function(K){
 
 
 # How many relabellings must count for p > alpha
-count_needed <- function(lines, alpha) floor(alpha * (length(lines$const) + 1) + 1e-9)
+rejection_count <- function(lines, alpha) floor(alpha * (length(lines$const) + 1) + 1e-9)
 
 # Parameter-space directions (rows) in the w coordinates
 to_w <- function(lines, directions){
@@ -221,7 +221,7 @@ effect_f_p <- function(lines, eta){
 #' @export
 effect_radius <- function(lines, directions, alpha = 0.05){
   W <- to_w(lines, directions)
-  k <- count_needed(lines, alpha)
+  k <- rejection_count(lines, alpha)
   radius <- numeric(nrow(W))
   chunks <- split(seq_len(nrow(W)), ceiling(seq_len(nrow(W)) / 2000))
   for(rows in chunks)
@@ -250,7 +250,7 @@ effect_radius <- function(lines, directions, alpha = 0.05){
 #' @export
 effect_region_2d <- function(lines, alpha = 0.05, sectors = 360){
   stopifnot(length(lines$estimate) == 2)
-  k <- count_needed(lines, alpha)
+  k <- rejection_count(lines, alpha)
   angle <- 2 * pi * (0:sectors) / sectors
   V <- cbind(cos(angle), sin(angle))                  # rays, in w coordinates
   ends <- ray_ends(lines, V)                          # rays x N
@@ -353,7 +353,7 @@ set_reach <- function(lines, g){
 # Inner and outer bounds on sup{g' w : w in the region}
 support_bounds <- function(lines, g, alpha, tol, max_cones){
   p <- length(g)
-  k <- count_needed(lines, alpha)
+  k <- rejection_count(lines, alpha)
   reach <- set_reach(lines, g)
   outer <- kth_largest(rbind(reach), k)
   if(!is.finite(outer)) return(c(inner = Inf, outer = Inf, cones = 0))
