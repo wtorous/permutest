@@ -73,9 +73,13 @@ relabel_set <- function(df, group_col, strata_col = NULL, reps = 1000, seed = NU
 #' @param treatment_value The group label that counts as treated; default is
 #'   the first label in df, as in [permutation_test()]
 #' @return A list: `obs` (observed treated sums, one per outcome), `sums`
-#'   (relabellings by outcomes matrix of treated sums) and `moved` (number of
-#'   units each relabelling moves from control to treatment)
+#'   (relabellings by outcomes matrix of treated sums), `moved` (number of
+#'   units each relabelling moves from control to treatment), `groups`
+#'   (for each outcome, the same lines sorted for fast counting) and `pool`
+#'   (`groups` with the observed labelling as one more line, for the
+#'   textbook counting rule)
 #' @export
+#' @useDynLib permutest, .registration = TRUE
 shift_lines <- function(df, group_col, outcome_cols, perm_set,
                         treatment_value = unique(df[[group_col]])[1]){
   y <- as.matrix(df[outcome_cols])
@@ -94,11 +98,44 @@ shift_lines <- function(df, group_col, outcome_cols, perm_set,
   same <- moved == 0
   sums[same, ] <- rep(obs, each = sum(same))
 
-  list(obs = obs, sums = sums, moved = moved)
+  # Sorted after the tie fix, so the sorted copies hold the fixed sums
+  lines <- list(obs = obs, sums = sums, moved = moved)
+  lines$groups <- lapply(seq_along(outcome_cols), function(i)
+    slope_groups(sums[, i], moved))
+  lines$pool <- lapply(seq_along(outcome_cols), function(i)
+    slope_groups(c(obs[i], sums[, i]), c(0, moved)))
+  lines
 }
 
 
-# For each target line (xt, kt): how many relabelling lines (x, k) are at
+# Lines (x, k) arranged for counting: sorted by slope k and, within a slope,
+# by intercept x. Lines with slope `slope[g]` are `x[(start[g] + 1):start[g + 1]]`.
+# Sorting once here saves sorting again for every interval.
+slope_groups <- function(x, k){
+  x <- as.numeric(x)
+  k <- as.numeric(k)
+  list(x = x[order(k, x)], slope = sort(unique(k)),
+       start = c(0L, cumsum(tabulate(match(k, sort(unique(k)))))))
+}
+
+# The sorted relabelling lines of outcome i (made on the spot for a `lines`
+# list that was not built by shift_lines())
+outcome_groups <- function(lines, i){
+  if(is.null(lines$groups)) slope_groups(lines$sums[, i], lines$moved) else lines$groups[[i]]
+}
+
+# The same with the observed labelling as one more line (x = obs, k = 0):
+# the lines a relabelling is ranked among under the textbook rule
+outcome_pool <- function(lines, i){
+  if(is.null(lines$pool)) slope_groups(c(lines$obs[i], lines$sums[, i]), c(0, lines$moved)) else
+    lines$pool[[i]]
+}
+
+# Compiled inner loops are used unless options(permutest.use_c = FALSE)
+use_c <- function() getOption("permutest.use_c", TRUE)
+
+
+# For each target line (xt, kt): how many of the lines in `groups` are at
 # least as high as it at BOTH ends of the interval [a, b]. With a = b this is
 # the count at one point.
 #
@@ -107,15 +144,52 @@ shift_lines <- function(df, group_col, outcome_cols, perm_set,
 # and, both sides being linear in theta, on all of [a, b] exactly when that
 # holds at a and at b. Relabellings with the same k_l share the right-hand
 # side, so one sorted lookup per value of k does the count (slope groups).
-count_at_least <- function(x, k, xt, kt, a, b = a){
+count_at_least <- function(groups, xt, kt, a, b = a){
+  if(use_c()) return(.Call(C_count_at_least, groups$x, groups$start, groups$slope,
+                           as.numeric(xt), as.numeric(kt), a, b))
   total <- numeric(length(xt))
-  for(g in unique(k)){
-    x_group <- sort(x[k == g])
-    threshold <- xt + pmax(a * (kt - g), b * (kt - g))
+  for(g in seq_along(groups$slope)){
+    x_group <- groups$x[seq.int(groups$start[g] + 1, groups$start[g + 1])]
+    threshold <- xt + pmax(a * (kt - groups$slope[g]), b * (kt - groups$slope[g]))
     total <- total + length(x_group) -
       findInterval(threshold, x_group, left.open = TRUE)
   }
   total
+}
+
+
+# For each target line (xt, kt): the smallest and the largest number of lines
+# at least as high as it at any single theta in [a, b] (two columns).
+#
+# A line that is at least as high as the target at both ends counts
+# throughout; one that is so at neither end never counts. A steeper line that
+# is lower at a and at least as high at b counts from the point where the two
+# meet onwards ("up"); a flatter line that is at least as high at a and lower
+# at b counts up to the meeting point ("down"). So the count at theta is
+#     always + #{up meeting points <= theta} + #{down meeting points >= theta},
+# which is largest at a meeting point, and smallest at an end of the interval
+# or just after a meeting point. Meeting points closer together than `tol`
+# (rounding error) are taken in whichever order widens the range.
+rank_range <- function(groups, xt, kt, a, b, tol){
+  if(use_c()) return(.Call(C_rank_range, groups$x, groups$start, groups$slope,
+                           as.numeric(xt), as.numeric(kt), a, b, tol))
+  x <- groups$x
+  k <- rep(groups$slope, diff(groups$start))
+  range <- matrix(0, length(xt), 2)
+  for(t in seq_along(xt)){
+    at_a <- x >= xt[t] - a * (k - kt[t])
+    at_b <- x >= xt[t] - b * (k - kt[t])
+    meet <- (xt[t] - x) / (k - kt[t])
+    up   <- meet[!at_a & at_b]
+    down <- meet[at_a & !at_b]
+    most <- c(sapply(up,   function(theta) sum(up <= theta) + sum(down >= theta - tol)),
+              sapply(down, function(theta) sum(up <= theta + tol) + sum(down >= theta)))
+    least <- c(sapply(up,   function(theta) sum(up <= theta) + sum(down > theta + tol)),
+               sapply(down, function(theta) sum(up <= theta - tol) + sum(down > theta)))
+    range[t, ] <- sum(at_a & at_b) +
+      c(min(length(up), length(down), unlist(least)), max(0, unlist(most)))
+  }
+  range
 }
 
 
@@ -126,24 +200,41 @@ count_at_least <- function(x, k, xt, kt, a, b = a){
 # the textbook rule, the observed labelling too: the observed labelling is
 # then one more line, with k = 0, in the pool that is counted. The observed
 # labelling is ranked against the relabellings, plus one, under both rules.
+#
+# For the relabellings there are two versions, chosen by
+# options(permutest.rank_bounds = ):
+#   "ends"  (default) counts the lines at least as high at both ends (low)
+#           and at either end (high);
+#   "range" uses the smallest and largest count at any one theta, see
+#           rank_range(). It is never looser than "ends".
 partial_p_bounds <- function(lines, i, a, b, rule = "textbook"){
   x <- lines$sums[, i]
   k <- lines$moved
   reps <- length(k)
+  groups <- outcome_groups(lines, i)              # the relabellings
+  pool <- if(rule == "textbook") outcome_pool(lines, i) else groups
 
-  pool_x <- if(rule == "textbook") c(lines$obs[i], x) else x
-  pool_k <- if(rule == "textbook") c(0, k) else k
-  at_a <- count_at_least(pool_x, pool_k, x, k, a)
-  at_b <- count_at_least(pool_x, pool_k, x, k, b)
-  both <- count_at_least(pool_x, pool_k, x, k, a, b)
+  if(a == b){
+    perm_low <- perm_high <- count_at_least(pool, x, k, a)
+  } else if(getOption("permutest.rank_bounds", "ends") == "range"){
+    tol <- 1e-13 * (max(abs(x), abs(lines$obs[i])) + max(k) * max(abs(a), abs(b)))
+    range <- rank_range(pool, x, k, a, b, tol)
+    perm_low  <- range[, 1]
+    perm_high <- range[, 2]
+  } else {
+    both <- count_at_least(pool, x, k, a, b)       # outranked at both ends
+    perm_low  <- both
+    perm_high <- count_at_least(pool, x, k, a) +   # outranked at either end
+                 count_at_least(pool, x, k, b) - both
+  }
 
   # The observed line is flat and every other line rises with theta, so the
   # observed count only grows: smallest at a, largest at b.
-  obs_a <- 1 + count_at_least(x, k, lines$obs[i], 0, a)
-  obs_b <- 1 + count_at_least(x, k, lines$obs[i], 0, b)
+  obs_a <- 1 + count_at_least(groups, lines$obs[i], 0, a)
+  obs_b <- 1 + count_at_least(groups, lines$obs[i], 0, b)
 
-  list(perm_low  = both / (reps + 1),                  # outranked at both ends
-       perm_high = (at_a + at_b - both) / (reps + 1),  # outranked at either end
+  list(perm_low  = perm_low / (reps + 1),
+       perm_high = perm_high / (reps + 1),
        obs_low   = obs_a / (reps + 1),
        obs_high  = obs_b / (reps + 1))
 }
@@ -155,11 +246,19 @@ partial_p_bounds <- function(lines, i, a, b, rule = "textbook"){
 combine_rows <- function(p, combn){
   if(is.function(combn)) return(apply(p, 1, combn))
   value <- switch(combn,
-                  tippett = 1 - do.call(pmin, as.data.frame(p)),
+                  tippett = 1 - row_min(p),
                   fisher  = -2 * rowSums(log(p)),
                   liptak  = rowSums(stats::qnorm(1 - p)),
                   stop("combn must be 'tippett', 'fisher', 'liptak' or a function"))
   round(value, 9)
+}
+
+
+# Smallest entry of each row
+row_min <- function(p){
+  smallest <- p[, 1]
+  for(i in seq_len(ncol(p))[-1]) smallest <- pmin(smallest, p[, i])
+  smallest
 }
 
 
@@ -280,7 +379,8 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
   d <- length(lower)
   cache <- new.env()
   to_do <- list(list(lower = lower, upper = upper, depth = 0))
-  done <- list()
+  done <- list()            # one numeric row per finished box
+  done_status <- character()
 
   while(length(to_do) > 0){
     box <- to_do[[length(to_do)]]
@@ -305,14 +405,19 @@ npc_box_set <- function(lines, lower, upper, alpha = 0.05, combn = "tippett",
           depth = box$depth + 1)
       }
     } else {
-      done[[length(done) + 1]] <- data.frame(
-        stats::setNames(as.list(box$lower), paste0("lower_", seq_len(d))),
-        stats::setNames(as.list(box$upper), paste0("upper_", seq_len(d))),
-        status = status, p_low = p[["p_low"]], p_high = p[["p_high"]],
-        depth = box$depth)
+      done[[length(done) + 1]] <- c(box$lower, box$upper, p[["p_low"]], p[["p_high"]], box$depth)
+      done_status[length(done)] <- status
     }
   }
-  do.call(rbind, done)
+
+  # One data frame at the end: building one per box was most of the run time
+  done <- do.call(rbind, done)
+  sides <- seq_len(2 * d)
+  boxes <- data.frame(done[, sides, drop = FALSE], status = done_status,
+                      done[, -sides, drop = FALSE])
+  names(boxes) <- c(paste0("lower_", seq_len(d)), paste0("upper_", seq_len(d)),
+                    "status", "p_low", "p_high", "depth")
+  boxes
 }
 
 
@@ -415,14 +520,15 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
   cache <- new.env()
   smallest_side <- (upper - lower) / 2^max_depth
   waiting <- list(list(lower = lower, upper = upper))
-  undecided_low <- NA      # lowest start among boxes too small to cut again
+  starts <- lower[outcome]   # where each waiting box starts on the chosen outcome
+  undecided_low <- NA        # lowest start among boxes too small to cut again
   examined <- 0
 
   while(length(waiting) > 0 && examined < max_boxes){
-    starts <- sapply(waiting, function(box) box$lower[outcome])
     first <- which.min(starts)
     box <- waiting[[first]]
     waiting[[first]] <- NULL
+    starts <- starts[-first]
     examined <- examined + 1
 
     p <- npc_box_p(lines, box$lower, box$upper, combn, cache, rule)
@@ -444,6 +550,7 @@ npc_lower_end <- function(lines, outcome, lower, upper, alpha = 0.05,
     lower_half$upper[cut] <- middle
     upper_half$lower[cut] <- middle
     waiting <- c(waiting, list(lower_half, upper_half))
+    starts <- c(starts, lower_half$lower[outcome], upper_half$lower[outcome])
   }
 
   gave_up <- length(waiting) > 0
