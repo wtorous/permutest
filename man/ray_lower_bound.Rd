@@ -10,7 +10,7 @@ ray_lower_bound(
   direction,
   alpha = 0.05,
   combn = "tippett",
-  max_meetings = 5e+06
+  max_meetings = 5e+05
 )
 }
 \arguments{
@@ -22,8 +22,9 @@ ray_lower_bound(
 
 \item{combn}{Combining function, as in \code{\link[=npc_shift_p]{npc_shift_p()}}}
 
-\item{max_meetings}{Most meetings swept at a time; the ray is covered in
-as many windows as that takes}
+\item{max_meetings}{Most meetings swept at a time. A longer stretch of
+the ray is first tried with the certified bounds of \code{\link[=npc_box_p]{npc_box_p()}}
+(which can show that all of it is rejected) and otherwise halved.}
 }
 \value{
 A list: \code{bound} (L; \code{-Inf} if no t is rejected, \code{Inf} if none is
@@ -53,4 +54,6 @@ p-value is at most alpha while every outcome's own p-value is at most
 alpha / d (for Tippett, while any is). It then sweeps upwards with
 \code{\link[=ray_profile]{ray_profile()}} until the first accepted point. A function as \code{combn}
 has no such starting point and is swept from the far end of the ray.
+With many labellings and untied data the ray can hold tens of millions
+of meetings; see \code{max_meetings}.
 }

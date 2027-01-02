@@ -156,19 +156,22 @@ ray_p <- function(profile, t){
 #' alpha / d (for Tippett, while any is). It then sweeps upwards with
 #' [ray_profile()] until the first accepted point. A function as `combn`
 #' has no such starting point and is swept from the far end of the ray.
+#' With many labellings and untied data the ray can hold tens of millions
+#' of meetings; see `max_meetings`.
 #'
 #' @param lines Output of [shift_lines()]
 #' @param start,direction The ray, as in [ray_profile()]
 #' @param alpha Significance level
 #' @param combn Combining function, as in [npc_shift_p()]
-#' @param max_meetings Most meetings swept at a time; the ray is covered in
-#'   as many windows as that takes
+#' @param max_meetings Most meetings swept at a time. A longer stretch of
+#'   the ray is first tried with the certified bounds of [npc_box_p()]
+#'   (which can show that all of it is rejected) and otherwise halved.
 #' @return A list: `bound` (L; `-Inf` if no t is rejected, `Inf` if none is
 #'   accepted), `attained` (is the p-value at L itself above alpha?),
 #'   `p` (the p-value just above L) and `meetings` (swept in all)
 #' @export
 ray_lower_bound <- function(lines, start, direction, alpha = 0.05, combn = "tippett",
-                            max_meetings = 5e6){
+                            max_meetings = 5e5){
   check_ray(lines, start, direction, "textbook")
   d <- length(start)
   moving <- direction > 0
@@ -198,28 +201,34 @@ ray_lower_bound <- function(lines, start, direction, alpha = 0.05, combn = "tipp
     return(list(bound = if(certified) from else -Inf, attained = certified, p = p_from, meetings = 0))
 
   meetings <- 0
-  while(from < to){
-    # the longest window from here that holds at most max_meetings meetings
-    upto <- to
-    while(ray_setup(lines, start, direction, c(from, upto), count_only = TRUE) > max_meetings){
-      upto <- (from + upto) / 2
-      if(upto <= from) stop("too many meetings at one point: raise max_meetings")
+  # The first accepted point in (from, to], or NULL if all of it is rejected.
+  # A stretch with more than max_meetings meetings is first tried with the
+  # certified bound of npc_box_p() on the box it spans (p_high <= alpha: all
+  # rejected), and otherwise halved, left half first.
+  search <- function(from, to){
+    if(ray_setup(lines, start, direction, c(from, to), count_only = TRUE) > max_meetings){
+      corners <- npc_box_p(lines, start + from * direction, start + to * direction, combn)
+      if(corners[["p_high"]] <= alpha) return(NULL)
+      middle <- (from + to) / 2
+      if(middle <= from || middle >= to) stop("too many meetings at one point: raise max_meetings")
+      found <- search(from, middle)
+      return(if(is.null(found)) search(middle, to) else found)
     }
-    profile <- ray_profile(lines, start, direction, combn, window = c(from, upto),
+    profile <- ray_profile(lines, start, direction, combn, window = c(from, to),
                            max_meetings = max_meetings)
-    meetings <- meetings + profile$meetings
+    meetings <<- meetings + profile$meetings
     # first accepted piece or break, in the order piece 1, break 1, piece 2, ...
     piece <- match(TRUE, profile$pieces > alpha)
     point <- match(TRUE, profile$at > alpha)
     if(!is.na(point) && (is.na(piece) || point < piece))
-      return(list(bound = profile$breaks[point], attained = TRUE,
-                  p = profile$pieces[point + 1], meetings = meetings))
+      return(list(bound = profile$breaks[point], attained = TRUE, p = profile$pieces[point + 1]))
     if(!is.na(piece))
-      return(list(bound = c(from, profile$breaks)[piece], attained = FALSE,
-                  p = profile$pieces[piece], meetings = meetings))
-    from <- upto
+      return(list(bound = c(from, profile$breaks)[piece], attained = FALSE, p = profile$pieces[piece]))
+    NULL
   }
-  list(bound = Inf, attained = FALSE, p = NA, meetings = meetings)
+  found <- if(from < to) search(from, to)
+  if(is.null(found)) found <- list(bound = Inf, attained = FALSE, p = NA)
+  c(found, meetings = meetings)
 }
 
 
