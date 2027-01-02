@@ -123,9 +123,13 @@ SEXP C_rank_range(SEXP xs_, SEXP start_, SEXP slope_, SEXP xt_, SEXP kt_,
   return range_;
 }
 
+/* in ray_sweep.c */
+SEXP C_ray_sweep(SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP, SEXP);
+
 static const R_CallMethodDef call_methods[] = {
   {"C_count_at_least", (DL_FUNC) &C_count_at_least, 7},
   {"C_rank_range", (DL_FUNC) &C_rank_range, 8},
+  {"C_ray_sweep", (DL_FUNC) &C_ray_sweep, 11},
   {NULL, NULL, 0}
 };
 
