@@ -57,7 +57,10 @@
 #' of all units with a fixed number treated (see [relabel_set()] without
 #' strata). The observed within-group sums of squares and products matrix
 #' must be nonsingular: at least `d + 2` units, no outcome constant within
-#' both groups, no outcome a linear combination of the others.
+#' both groups, no outcome a linear combination of the others. With exactly
+#' `d + 2` units the test is valid but every relabelling's set is a slab
+#' between two parallel planes, and the region is unbounded in some
+#' directions; it needs more units than that to be useful.
 #'
 #' With `weight` the statistic is instead `D' weight D`, D the difference
 #' in means. This is exact only if `weight` is fixed before the outcomes
@@ -138,8 +141,10 @@ hotelling_lines <- function(df, group_col, outcome_cols, perm_set,
   if(d == 1) h <- matrix(h, ncol = 1)
   const <- rowSums(h^2)
   linear <- c_j * h
-  # a_j >= 0 in exact arithmetic (Cauchy-Schwarz); rounding can leave -1e-16
-  a <- if(is.null(weight)) pmax(1 - c_j^2 - kappa * const, 0) else 1 - c_j^2
+  # a_j >= 0 in exact arithmetic (Cauchy-Schwarz), and a_j = 0 does occur
+  # (always when n = d + 2); rounding leaves about 1e-13 either side of 0
+  a <- if(is.null(weight)) 1 - c_j^2 - kappa * const else 1 - c_j^2
+  a[a < 1e-10] <- 0
   # curve_j = a_j I + kappa h_j h_j', stored by row as as.vector of the matrix
   eye <- as.vector(diag(d))
   hh <- h[, rep(seq_len(d), each = d), drop = FALSE] * h[, rep(seq_len(d), d), drop = FALSE]
@@ -157,7 +162,7 @@ hotelling_lines <- function(df, group_col, outcome_cols, perm_set,
   # centre = -c h / (1 - c^2), size = |h|^2 / (1 - c^2), and
   # curve^-1 = (I - kappa h h' / (1 - c^2)) / a. A set with a_j = 0 contains
   # whole lines; it is given size Inf (no bound from it).
-  bounded <- !same & a > 1e-10
+  bounded <- !same & a > 0
   spread <- 1 - c_j^2
   centre <- -linear / spread
   size <- const / spread

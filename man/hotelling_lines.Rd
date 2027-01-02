@@ -65,7 +65,10 @@ The design must be complete randomization: \code{perm_set} holds relabellings
 of all units with a fixed number treated (see \code{\link[=relabel_set]{relabel_set()}} without
 strata). The observed within-group sums of squares and products matrix
 must be nonsingular: at least \code{d + 2} units, no outcome constant within
-both groups, no outcome a linear combination of the others.
+both groups, no outcome a linear combination of the others. With exactly
+\code{d + 2} units the test is valid but every relabelling's set is a slab
+between two parallel planes, and the region is unbounded in some
+directions; it needs more units than that to be useful.
 
 With \code{weight} the statistic is instead \verb{D' weight D}, D the difference
 in means. This is exact only if \code{weight} is fixed before the outcomes

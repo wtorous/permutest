@@ -256,3 +256,17 @@ test_that("hotelling_lines refuses designs it is not for", {
   expect_error(hotelling_lines(df, "group", c("y1", "y2"), uneven, 1), "as many units")
   expect_error(hotelling_lines(df, "group", c("y1", "y2"), perm_set, 1, weight = diag(c(1, -1))), "positive definite")
 })
+
+test_that("with d + 2 units every set is a slab and the p-value is still that of the definition", {
+  df <- make_hotelling_data(80, 2, 3, 3, integer = TRUE)
+  cols <- paste0("y", 1:3)
+  perm_set <- all_other_labellings(df$group)
+  lines <- hotelling_lines(df, "group", cols, perm_set, treatment_value = 1)
+  expect_true(all(lines$size == Inf))
+  expect_equal(unname(hotelling_projection(lines, c(1, 0, 0), 0.3)[c("lower_outer", "upper_outer")]), c(-Inf, Inf))
+  # along a ray the sets are still intervals: the radius is where the count drops
+  v <- c(1, -2, 0.5)
+  r <- hotelling_radius(lines, v, 0.3)
+  expect_gt(hotelling_p(lines, lines$estimate + 0.999 * r * v), 0.3)
+  expect_lte(hotelling_p(lines, lines$estimate + 1.001 * r * v), 0.3)
+})
